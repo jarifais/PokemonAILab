@@ -48,3 +48,13 @@ Playback se encarga de exportar la ROM. El laboratorio abre el archivo y ejecuta
 ```
 
 Las pruebas públicas generan las ROM sintéticas en carpetas temporales. Antes de publicar, comprueba el índice con `scripts/check_git.py` y revisa `git diff --cached` para detectar recursos o datos privados que requieran revisión manual.
+
+## Percepción visual
+
+`SceneRecognizer.observe(frame)` devuelve una escena, una puntuación heurística de confianza y la huella y número del fotograma. Consume el `ScreenFrame` de `capture_screen()` y puede usarse con el emulador en modo humano. Devuelve `desconocido` cuando las referencias son distantes o ambiguas.
+
+Conserva las referencias y las imágenes reservadas fuera de Git. Guarda cada fotograma en RGB888 de 160 × 144 con extensión `.rgb` y organiza ambas carpetas con las etiquetas `mapa`, `dialogo`, `menu` y `combate`. Etiqueta los fotogramas antes de medirlos. El evaluador rechaza imágenes idénticas entre conjuntos y emite una matriz de confusión, sensibilidad por escena y exactitud de la regla mayoritaria.
+
+```powershell
+& $labPython scripts/evaluate_perception.py 'C:\ruta\referencias' 'C:\ruta\reservadas'
+```

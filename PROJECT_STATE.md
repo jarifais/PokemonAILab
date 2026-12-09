@@ -6,7 +6,8 @@ Validación local del 9 de diciembre de 2026 en Windows 11 de 64 bits.
 | --- | --- | --- |
 | 0 · Infraestructura | Implementada y validada localmente | Instalación editable y desde un paquete construido localmente, diagnóstico del equipo, importación sintética de GB/GBC/GBA, deduplicación concurrente y control del índice de Git. |
 | 1 · Control de Pokémon Rojo | Cerrada | PyBoy superó los ensayos sintéticos, incluido el recorrido de importación y validación por CLI. Dos ejecuciones con la edición española y una restauración independiente completaron la aceptación. |
-| 2–9 | Planificadas | Se iniciarán cuando la fase anterior cumpla su criterio de aceptación. [Hoja de ruta](ROADMAP.md) |
+| 2 · Percepción visual | En desarrollo | Clasificador de escenas por píxeles y primera evaluación reservada con Pokémon Rojo. El criterio de aceptación sigue abierto. |
+| 3–9 | Planificadas | Se iniciarán cuando la fase anterior cumpla su criterio de aceptación. [Hoja de ruta](ROADMAP.md) |
 
 ## Diagnóstico del equipo
 
@@ -41,3 +42,16 @@ La fase 1 quedó **cerrada** al localizar la exportación original. La cabecera 
 Dos procesos de `validate-red` en PyBoy 2.9.0 pasaron del fotograma 480 al 732 con capturas RGB de 160 × 144. START, START y A produjeron diferencias frente al control de igual duración. Los informes técnicos coincidieron salvo por el directorio, y la captura y el checkpoint coincidieron byte por byte entre procesos. Una tercera instancia restauró el checkpoint desde disco y recuperó el fotograma 480 con la misma huella visual. Los informes y artefactos quedan en las carpetas privadas `red-bt6nosd9` y `red-hi5c1wuu`.
 
 La matriz inicial de CI completó sus seis trabajos de Windows y Ubuntu con Python 3.12–3.14. [Ejecución](https://github.com/jarifais/PokemonAILab/actions/runs/48291458250)
+
+## Evaluación inicial de la fase 2
+
+Se etiquetaron visualmente seis referencias y ocho fotogramas reservados de Pokémon Rojo. Las huellas de ambos conjuntos fueron disjuntas. Las imágenes proceden del arranque, la introducción y la habitación inicial. El clasificador usa luminancia y contraste por regiones y recibe exclusivamente el fotograma RGB. La puntuación de confianza es heurística.
+
+| Escena | Correctos | Desconocidos | Reservados |
+| --- | ---: | ---: | ---: |
+| Mapa | 1 | 2 | 3 |
+| Diálogo | 3 | 0 | 3 |
+| Menú | 1 | 1 | 2 |
+| Combate | 0 | 0 | 0 |
+
+El resultado global fue 5/8 frente a 3/8 de la regla mayoritaria global. El mapa tuvo demasiadas abstenciones para cerrar la fase. Faltan imágenes reales de combate, muestras de más zonas y métricas por entidad. Las tres pruebas nuevas verifican cuatro patrones sintéticos distintos, abstención ante ambigüedad y rechazo de referencias insuficientes. El informe de evaluación y los fotogramas están en la carpeta privada `data/vision`.

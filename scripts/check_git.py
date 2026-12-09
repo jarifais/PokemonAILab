@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 PRIVATE_DIRS = {"roms", "bios", "saves", "states", "checkpoints", "artifacts", "runs", "data", "private"}
 PRIVATE_NAMES = {"credentials.json", "secrets.json"}
 PRIVATE_SUFFIXES = {
-    ".gb", ".gbc", ".gba", ".rom", ".bin", ".bios", ".srm", ".rtc", ".palstate", ".sgm",
+    ".gb", ".gbc", ".gba", ".rgb", ".rom", ".bin", ".bios", ".srm", ".rtc", ".palstate", ".sgm",
     ".flash", ".eeprom", ".snap", ".db", ".zip", ".gz", ".7z", ".rar", ".pem", ".key", ".pfx", ".p12",
 }
 SECRET = re.compile(
