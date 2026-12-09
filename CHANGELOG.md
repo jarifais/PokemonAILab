@@ -1,0 +1,10 @@
+# Cambios
+
+## 0.1.0 · 2026-12-09
+
+- Diagnóstico local de CPU, GPU, RAM, almacenamiento y disponibilidad de aceleración.
+- Importación privada de copias de Playback con validación de cabecera e identificación SHA-256.
+- Interfaz común de emulación y adaptador PyBoy con pantalla RGB, botones, avance por fotogramas, lectura de laboratorio y checkpoints compatibles con la misma ROM y versión.
+- Validación de Pokémon Rojo con control sin pulsaciones, restauración, reproducción y evidencias privadas. La aceptación con una copia del cartucho figura en el estado del proyecto.
+- Pruebas unitarias, de integración y regresión con ROM sintética, automatización de CI y revisión de archivos preparados en Git.
+- Arquitectura, hoja de ruta, estado y decisiones iniciales documentados.

@@ -1,0 +1,50 @@
+# PokemonAILab
+
+Banco de experimentación local para desarrollar una IA que aprenda a jugar e investigar los juegos de Pokémon de Game Boy, Game Boy Color y Game Boy Advance. La versión `0.1.0` permite diagnosticar el equipo, importar copias de cartuchos y comprobar el control y la restauración de PyBoy.
+
+Consulta el [estado y el informe de validación](PROJECT_STATE.md), la [arquitectura](ARCHITECTURE.md) y la [hoja de ruta](ROADMAP.md).
+
+## Instalación en Windows
+
+Ejecuta estos comandos desde el repositorio. Usa Python 3.12, 3.13 o 3.14. El entorno queda en el perfil local de Windows, fuera de la carpeta sincronizada.
+
+```powershell
+$labVenv = Join-Path $env:LOCALAPPDATA 'PokemonAILab\venv'
+py -3.14 -m venv $labVenv
+$labPython = Join-Path $labVenv 'Scripts\python.exe'
+& $labPython -m pip install -e '.[test]'
+& $labPython -m pokemonailab hardware
+```
+
+En otros sistemas, crea un entorno con `python3 -m venv .venv` y usa su intérprete con `-m pip install -e '.[test]'` y `-m pokemonailab hardware`. El informe distingue el controlador gráfico detectado de la aceleración que puede confirmar PyTorch. Si PyTorch no está instalado, sus capacidades salen como `null`.
+
+## Importar y validar Pokémon Rojo
+
+1. Con el cartucho de Pokémon Rojo en el GB Operator, abre **Data → Backup Game** en Playback. Guarda el `.gb` en una carpeta local fuera del repositorio y de la sincronización. [Documentación de Playback](https://www.epilogue.co/support/playing-games/data-tab)
+2. Importa el archivo. El comando devuelve el SHA-256, el título de la cabecera, la plataforma, el tamaño y la ubicación privada de la copia.
+3. Usa el SHA-256 devuelto para lanzar la validación.
+
+```powershell
+$importacion = & $labPython -m pokemonailab import-rom 'C:\ruta\Pokemon Rojo.gb' | ConvertFrom-Json
+if ($LASTEXITCODE -eq 0) {
+    & $labPython -m pokemonailab validate-red $importacion.sha256
+}
+```
+
+El importador acepta `.gb`, `.gbc` y `.gba`. Comprueba la cabecera y el tamaño dentro de los límites del formato. El SHA-256 identifica la copia local. `validate-red` solicita una copia de GB con el título interno `POKEMON RED`. Calienta el emulador durante 480 fotogramas, compara una secuencia de botones con una ejecución de control de la misma duración y comprueba la restauración y repetición desde un checkpoint. Puedes indicar otro número de fotogramas iniciales con `--boot-frames`.
+
+La validación devuelve código `0` y `passed: true` si supera las comprobaciones, código `1` si falla durante la ejecución y código `2` para errores de preparación. Cada ejecución iniciada conserva un `report.json` y, si llega a generarlos, `screen.png` y `checkpoint.palstate`. El informe incluye versión del emulador, SHA-256 de la ROM, modo, acciones, fotogramas y huellas de comparación. Las comprobaciones de esta fase se ejecutan en modo laboratorio.
+
+## Datos y pruebas
+
+En Windows, los datos quedan en `%LOCALAPPDATA%\PokemonAILab\data`. En Linux y macOS se usa `$XDG_DATA_HOME/pokemonailab` o `~/.local/share/pokemonailab`. Usa `POKEMONAILAB_HOME` o `--data-dir` antes del comando para elegir otra carpeta privada fuera de Git.
+
+Playback se encarga de exportar la ROM. El laboratorio abre el archivo y ejecuta la copia en memoria. PyBoy arranca una sesión nueva sin partidas ni archivos RTC del cartucho. Mantén fuera de Git las ROM, BIOS, partidas, estados, capturas de juegos, evidencias privadas y credenciales.
+
+```powershell
+& $labPython -m pytest -q
+& $labPython -m pytest -q -m integration
+& $labPython scripts/check_git.py
+```
+
+Las pruebas públicas generan las ROM sintéticas en carpetas temporales. Antes de publicar, comprueba el índice con `scripts/check_git.py` y revisa `git diff --cached` para detectar recursos o datos privados que requieran revisión manual.

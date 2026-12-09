@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=80.9,<84"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pokemonailab"
+version = "0.1.0"
+description = "Banco local de experimentación reproducible con emuladores"
+readme = "README.md"
+requires-python = ">=3.12,<3.15"
+dependencies = ["pyboy==2.9.0"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.4.2,<10"]
+
+[project.scripts]
+pokemonailab = "pokemonailab.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = ["integration: prueba que arranca un emulador real con una ROM sintética"]
