@@ -57,3 +57,23 @@ Se etiquetaron visualmente seis referencias y ocho fotogramas reservados de Pok�
 El resultado global fue 5/8 frente a 3/8 de la regla mayoritaria global. El mapa tuvo demasiadas abstenciones para cerrar la fase. Faltan imágenes reales de combate, muestras de más zonas y métricas por entidad. Las tres pruebas nuevas verifican cuatro patrones sintéticos distintos, abstención ante ambigüedad y rechazo de referencias insuficientes. El informe de evaluación y los fotogramas están en la carpeta privada `data/vision`.
 
 La evaluación ampliada añadió escenas del pueblo, el laboratorio y el primer combate. Con referencias y fotogramas reservados de huellas disjuntas, el resultado fue **16/23** frente a **8/23** de la regla mayoritaria global. Diálogo acertó 5/5, menú 4/4, combate 5/6 y mapa 2/8. Seis fotogramas quedaron sin clasificar y un mapa se clasificó como menú. El resultado reutiliza parte del conjunto inicial y describe esta sesión. El informe ampliado es `evaluation-final.json` en la carpeta privada. La sensibilidad de mapa y la validación por entidad siguen pendientes para cerrar la fase.
+
+### Corpus por ubicación y diagnóstico de generalización
+
+Corpus piloto `corpus-pn5xkxm7`: **83 fotogramas**, con 50 de entrenamiento, 13 de validación y 20 de prueba. Se recorrieron la introducción, las dos plantas de la casa, el laboratorio, Pueblo Paleta y Ruta 1. Se incluyeron mapas, diálogos, menús, combate y transiciones. Se descartaron 22 imágenes repetidas o similares según el control de fugas. La prueba reservó Pueblo Paleta y Ruta 1 y sólo contiene 15 mapas y 5 menús.
+
+| Método | Aciertos en prueba | Mapas | Menús | Latencia mediana aproximada |
+| --- | ---: | ---: | ---: | ---: |
+| Luminancia y contraste iniciales | 0/20 | 0/15 | 0/5 | 12 ms |
+| Patrones de intensidad y bordes | 5/20 | 0/15 | 5/5 | 2 ms |
+| Histogramas de textura | 0/20 | 0/15 | 0/5 | 0,7 ms |
+| CNN de dos convoluciones | 0/20 | 0/15 | 0/5 | 0,9 ms |
+| Patrones más regla de terreno | 14/20 | 9/15 | 5/5 | 1,7 ms |
+
+La separación por ubicación expuso un problema que las pruebas con imágenes vecinas atenuaban. Los ejemplos de mapa de entrenamiento son interiores. El desplazamiento de la cámara y las texturas de la ruta cambian el descriptor global. El método de patrones confundió los mapas con nueve diálogos, cinco menús y un combate. La regla de terreno se diseñó después de revisar estos errores y se midió sobre el mismo conjunto como diagnóstico exploratorio. La mayoría global del conjunto es mapa, con 15/20.
+
+El benchmark entrenó la CNN con PyTorch 2.7.1+cu126 en la GTX 1060 y guardó pesos y métricas en `benchmark-z0krn79b` dentro del corpus. El pico del proceso fue de aproximadamente 987 MiB de memoria residente y PyTorch registró unos 24 MiB de asignaciones CUDA máximas. La latencia corresponde a inferencias de un único fotograma. La captura del corpus y el benchmark se realizaron localmente.
+
+La prueba piloto de entidades acertó 6/6 opciones de menú y 2/2 cuadros de diálogo, sin falsos positivos en esas tres imágenes. El OCR leyó cinco opciones, incluida «OPCIÓN», en un fotograma capturado en el exterior con un alfabeto calibrado sobre el mismo menú en el interior. El piloto mide transferencia del patrón entre ubicaciones. Faltan métricas con ejemplos reales por personaje, NPC, obstáculo, puerta, camino y elemento de combate.
+
+La fase 2 sigue abierta. Faltan el mínimo de 500 imágenes variadas, más pueblos, rutas, cuevas y edificios, un conjunto de prueba independiente con todas las categorías y entidades, y los umbrales de 95 % global y 90 % por categoría.

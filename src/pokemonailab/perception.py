@@ -13,6 +13,7 @@ class Scene(StrEnum):
     DIALOGUE = "dialogo"
     MENU = "menu"
     BATTLE = "combate"
+    TRANSITION = "transicion"
     UNKNOWN = "desconocido"
 
 
@@ -22,6 +23,33 @@ class Observation:
     confidence: float
     frame_number: int
     frame_sha256: str
+
+
+class SceneTracker:
+    """Confirma cambios consecutivos y pierde la escena ante evidencia insuficiente."""
+
+    def __init__(self, confirmation: int = 2):
+        if type(confirmation) is not int or confirmation < 1:
+            raise ValueError("Se necesita al menos una observación consecutiva.")
+        self._confirmation = confirmation
+        self.reset()
+
+    def reset(self) -> None:
+        self._last_frame = -1
+        self._candidate = Scene.UNKNOWN
+        self._count = 0
+
+    def update(self, observation: Observation) -> Observation:
+        if observation.frame_number <= self._last_frame:
+            self.reset()
+        self._last_frame = observation.frame_number
+        if observation.scene != self._candidate:
+            self._candidate = observation.scene
+            self._count = 0
+        self._count += 1
+        if self._count >= self._confirmation and observation.scene is not Scene.UNKNOWN:
+            return observation
+        return Observation(Scene.UNKNOWN, 0.0, observation.frame_number, observation.frame_sha256)
 
 
 def _features(frame: ScreenFrame) -> tuple[float, ...]:

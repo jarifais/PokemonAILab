@@ -1,0 +1,86 @@
+"""Corpus visual privado con particiones por sesión y ubicación."""
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from .emulators import ScreenFrame
+from .perception import Scene
+from .storage import LocalStorage
+
+
+SPLITS = ("entrenamiento", "validacion", "prueba")
+
+
+@dataclass(frozen=True, slots=True)
+class VisualSample:
+    scene: Scene
+    split: str
+    session: str
+    location: str
+    frame: ScreenFrame
+
+
+def _signature(frame: ScreenFrame) -> int:
+    """Firma perceptual de diferencias de luminancia en ambos ejes."""
+    values = []
+    for y in range(9):
+        for x in range(9):
+            total = 0
+            for dy in (2, 6, 10, 14):
+                for dx in (2, 6, 10, 14):
+                    offset = ((y * 16 + dy) * 160 + x * 17 + dx) * 3
+                    r, g, b = frame.rgb[offset : offset + 3]
+                    total += 3 * r + 6 * g + b
+            values.append(total)
+    bits = 0
+    for y in range(8):
+        for x in range(8):
+            start = y * 9 + x
+            bits = (bits << 1) | (values[start] > values[start + 1])
+            bits = (bits << 1) | (values[start] > values[start + 9])
+    return bits
+
+
+def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
+    """Valida el manifiesto UTF-8 y rechaza fugas detectadas antes de usarlo."""
+    if not 0 <= near_distance <= 128:
+        raise ValueError("Distancia perceptual inválida.")
+    root = LocalStorage(root).root
+    result = []
+    sessions: dict[str, str] = {}
+    locations: dict[str, str] = {}
+    signatures: list[tuple[str, str, int]] = []
+    seen: set[str] = set()
+    with (root / "manifest.jsonl").open(encoding="utf-8") as file:
+        for line_number, line in enumerate(file, 1):
+            try:
+                row = json.loads(line)
+                split = row["split"]
+                session = row["sesion"].strip().casefold()
+                location = row["ubicacion"].strip().casefold()
+                number = row["fotograma"]
+                if split not in SPLITS or not session or not location or type(number) is not int or number < 0:
+                    raise ValueError("Partición, sesión, ubicación o fotograma no válido.")
+                original_path = root / row["archivo"]
+                path = original_path.resolve()
+                if path.parent != root or path.suffix != ".rgb" or original_path.is_symlink():
+                    raise ValueError("Se requiere un archivo RGB local al manifiesto.")
+                if sessions.setdefault(session, split) != split or locations.setdefault(location, split) != split:
+                    raise ValueError("Sesión o ubicación compartida entre particiones.")
+                frame = ScreenFrame(number, 160, 144, path.read_bytes())
+                digest = frame.sha256
+                signature = _signature(frame)
+                if digest in seen:
+                    raise ValueError("Fotograma exacto duplicado.")
+                for other_split, other_name, other in signatures:
+                    if split != other_split and (signature ^ other).bit_count() <= near_distance:
+                        raise ValueError(f"Fotograma similar en otra partición ({other_name}).")
+                seen.add(digest)
+                signatures.append((split, path.name, signature))
+                result.append(VisualSample(Scene(row["escena"]), split, session, location, frame))
+            except (KeyError, AttributeError, TypeError, OSError, ValueError) as error:
+                raise ValueError(f"Manifiesto, línea {line_number}: {error}") from error
+    if not result:
+        raise ValueError("El corpus está vacío.")
+    return result

@@ -58,3 +58,17 @@ Conserva las referencias y las imágenes reservadas fuera de Git. Guarda cada fo
 ```powershell
 & $labPython scripts/evaluate_perception.py 'C:\ruta\referencias' 'C:\ruta\reservadas'
 ```
+
+### Captura y benchmark con particiones independientes
+
+`scripts/record_vision.py` ejecuta un plan JSON sobre la ROM importada, en modo humano. Por ejemplo, `[{"espera":480,"captura":true},{"boton":"start","pulsacion":8,"espera":90,"captura":true}]` conserva dos fotogramas junto con sus números y el identificador de sesión. El resultado queda en `data/vision/session-*`.
+
+Para incorporar capturas, copia los RGB seleccionados a un corpus privado y crea `manifest.jsonl`. Cada línea añade `escena`, `ubicacion` y `split` a los campos de captura `archivo`, `fotograma` y `sesion`. Usa `entrenamiento`, `validacion` o `prueba` como partición. Asigna cada sesión y ubicación a una sola partición antes de entrenar. Conserva una prueba independiente cuando cambies modelos o umbrales.
+
+```powershell
+& $labPython scripts/record_vision.py $sha256 'C:\ruta\plan.json'
+& $visionPython scripts/benchmark_vision.py --probe
+& $visionPython scripts/benchmark_vision.py 'C:\ruta\corpus'
+```
+
+En los dos últimos comandos, `$visionPython` apunta al intérprete con PyTorch. Para la GTX 1060 se verificó Python 3.12 con `torch==2.7.1` del índice oficial `https://download.pytorch.org/whl/cu126`. Los pesos y métricas se guardan en una nueva carpeta bajo el corpus. Las referencias de OCR y detección de entidades se construyen localmente a partir de recuadros etiquetados. [Decisión técnica](docs/adr/0004-percepcion-visual.md)
