@@ -55,3 +55,5 @@ Se etiquetaron visualmente seis referencias y ocho fotogramas reservados de Pok�
 | Combate | 0 | 0 | 0 |
 
 El resultado global fue 5/8 frente a 3/8 de la regla mayoritaria global. El mapa tuvo demasiadas abstenciones para cerrar la fase. Faltan imágenes reales de combate, muestras de más zonas y métricas por entidad. Las tres pruebas nuevas verifican cuatro patrones sintéticos distintos, abstención ante ambigüedad y rechazo de referencias insuficientes. El informe de evaluación y los fotogramas están en la carpeta privada `data/vision`.
+
+La evaluación ampliada añadió escenas del pueblo, el laboratorio y el primer combate. Con referencias y fotogramas reservados de huellas disjuntas, el resultado fue **16/23** frente a **8/23** de la regla mayoritaria global. Diálogo acertó 5/5, menú 4/4, combate 5/6 y mapa 2/8. Seis fotogramas quedaron sin clasificar y un mapa se clasificó como menú. El resultado reutiliza parte del conjunto inicial y describe esta sesión. El informe ampliado es `evaluation-final.json` en la carpeta privada. La sensibilidad de mapa y la validación por entidad siguen pendientes para cerrar la fase.
