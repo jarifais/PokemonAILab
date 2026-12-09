@@ -32,4 +32,6 @@ La ejecución sintética independiente produjo `passed: true` para la ROM de pru
 
 ## Cierre de la fase 1
 
+En la comprobación posterior al aviso de exportación, Windows identificó `Downloads` como la carpeta activa de Descargas. La búsqueda recursiva no encontró archivos `.gb` o `.gbc`, tampoco en las ubicaciones habituales de documentos y sincronización. En Descargas se inspeccionó además el índice de 374 ZIP sin extraerlos y se buscaron archivos del tamaño esperado de 1 MiB. No se encontró una copia candidata. La edición, la región, los hashes y la aceptación con el cartucho quedan pendientes de localizar la exportación. Las pruebas anteriores corresponden a la ROM sintética.
+
 Exporta el cartucho original con **Data → Backup Game** en Playback. Sigue el [procedimiento local](README.md#importar-y-validar-pokémon-rojo) para obtener el informe de `validate-red`. El criterio de cierre exige `passed: true` con la copia de Pokémon Rojo, además de las pruebas sintéticas. La fase 2 permanece sin iniciar hasta completar esa comprobación.
