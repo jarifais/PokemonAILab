@@ -40,15 +40,25 @@ def battle_health_bars(frame: ScreenFrame) -> list[Box]:
     if (frame.width, frame.height) != (160, 144):
         return []
     dark = luma(frame) < 128
-    result = []
-    for x, y in ((31, 18), (95, 74)):
-        if (
-            dark[y, x+1:x+49].all() and dark[y+3, x+1:x+49].all()
-            and dark[y+1:y+3, (x, x+49)].all()
+    anchors = ((31, 18), (95, 74))
+
+    def visible(x, y, rail, sides):
+        return (
+            dark[y, x+1:x+49].mean() >= rail and dark[y+3, x+1:x+49].mean() >= rail
+            and dark[y+1:y+3, (x, x+49)].sum() >= sides
             and (~dark[y-1, x+1:x+49]).mean() >= 0.8
             and (~dark[y+4, x+1:x+49]).mean() >= 0.8
-        ):
-            result.append(Box(x, y, 50, 4))
+        )
+
+    result = [Box(x, y, 50, 4) for x, y in anchors if visible(x, y, 1, 4)]
+    if len(result) == 2:
+        return result
+    # Un golpe puede trasladar todo el HUD. Se acepta una posición alternativa
+    # sólo si las dos barras comparten el desplazamiento.
+    for dx, dy in ((0, 0), (0, 8), (0, -8), (8, 0), (-8, 0), (0, 4), (0, -4)):
+        shifted = [(x+dx, y+dy) for x, y in anchors]
+        if all(visible(x, y, 0.90, 3) for x, y in shifted):
+            return [Box(x, y, 50, 4) for x, y in shifted]
     return result
 
 

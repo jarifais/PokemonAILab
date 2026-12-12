@@ -45,7 +45,9 @@ def test_health_bar_shape_is_independent_of_fill():
         pixels[y+1:y+3, x] = pixels[y+1:y+3, x+49] = 0
     assert battle_health_bars(frame(pixels)) == [Box(31, 18, 50, 4), Box(95, 74, 50, 4)]
     pixels[21, 40] = 255
-    assert battle_health_bars(frame(pixels)) == [Box(95, 74, 50, 4)]
+    assert battle_health_bars(frame(pixels)) == [Box(31, 18, 50, 4), Box(95, 74, 50, 4)]
+    shifted = np.roll(pixels, 8, axis=0)
+    assert battle_health_bars(frame(shifted)) == [Box(31, 26, 50, 4), Box(95, 82, 50, 4)]
     assert battle_health_bars(frame(np.zeros((144, 160), dtype=np.uint8))) == []
 
 

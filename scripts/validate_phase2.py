@@ -17,6 +17,7 @@ from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import SPLITS, read_corpus
 from pokemonailab.visual_entities import Box, Entity, EntityRecognizer, SpanishGlyphReader, entity_metrics, text_metrics
 from pokemonailab.visual_state import NumericRegion, VisualStateReader
+from pokemonailab.visual_sequence import ordered_events, read_context
 from pokemonailab.visual_windows import BattleIntroPattern, StructuralSceneRecognizer, TemporalSceneRecognizer, WindowGeometry
 
 from benchmark_vision import scene_acceptance
@@ -36,11 +37,22 @@ def entity_scope(spec):
     return set()
 
 
+def unseen_ocr(row, spec, kind, seen):
+    """Cuenta una lectura por valor y campo dentro de la misma secuencia."""
+    for item in spec.get(kind, []):
+        instance = item.get("instance", tuple(item.get("box", ())))
+        key = (row.session, row.sequence, kind, item["field"], instance, item["expected"])
+        if key not in seen:
+            seen.add(key)
+            yield item
+
+
 def coverage_matrix(corpus, config):
     test = [row for row in corpus if row.split == "prueba"]
     scenes = {scene: {"frames": 0, "reviewed": 0, "locations": set()} for scene in Scene}
     entities = {entity: {"positive": 0, "negative": 0, "sequences": set()} for entity in Entity}
     ocr = {field: {"samples": 0, "sequences": set()} for field in sorted(NUMERIC_FIELDS | TEXT_FIELDS)}
+    seen_ocr = set()
     for row in test:
         scene = scenes[row.scene]
         scene["frames"] += 1
@@ -58,7 +70,7 @@ def coverage_matrix(corpus, config):
             if labels[label] and key:
                 entity["sequences"].add(key)
         for kind, allowed in (("numeric", NUMERIC_FIELDS), ("text", TEXT_FIELDS)):
-            for item in spec.get(kind, []):
+            for item in unseen_ocr(row, spec, kind, seen_ocr):
                 field = item["field"]
                 if field not in allowed:
                     raise ValueError(f"Campo OCR incompatible con {kind}: {field}.")
@@ -107,7 +119,7 @@ def build_reader(config, training):
     return VisualStateReader(model, geometry, entities=labels, ocr=ocr, temporal=True)
 
 
-def evaluate(corpus, config):
+def evaluate(corpus, config, context=None):
     training = {row.frame.sha256: row.frame for row in corpus if row.split == "entrenamiento"}
     reader = build_reader(config, training)
     test = [row for row in corpus if row.split == "prueba"]
@@ -124,16 +136,28 @@ def evaluate(corpus, config):
     text_by_field = defaultdict(list)
     fields = Counter()
     latency = []
-    sequence = None
-    for row in sorted(test, key=lambda row: (row.session, row.sequence or "", row.frame.frame_number)):
-        key = (row.session, row.sequence)
-        if key != sequence or row.sequence is None:
+    context_frames = 0
+    seen_ocr = set()
+    previous = None
+    gaps = defaultdict(Counter)
+    for frame, row, reset in ordered_events(test, context or {}):
+        if reset:
             reader.model.reset()
-        sequence = key
+            previous = None
+        gap = None if previous is None else frame.frame_number - previous
+        previous = frame.frame_number
+        if row is None:
+            reader.model.observe(frame)
+            context_frames += 1
+            continue
+        key = (row.session, row.sequence)
+        gaps[row.scene]["context_available" if gap is not None and 1 <= gap <= reader.model.max_gap
+                        else "without_context"] += 1
         spec = annotations.get(row.frame.sha256, {}) if row.reviewed else {}
+        numeric_specs = tuple(unseen_ocr(row, spec, "numeric", seen_ocr))
         regions = tuple(
             NumericRegion(item["field"], Box(*item["box"]), item["min"], item["max"])
-            for item in spec.get("numeric", [])
+            for item in numeric_specs
         )
         start = time.perf_counter_ns()
         state = reader.observe(row.frame, numeric=regions)
@@ -150,12 +174,12 @@ def evaluate(corpus, config):
                         positives[label].add(key)
                 else:
                     negatives[label] += 1
-        for item, value in zip(spec.get("numeric", []), state.numeric, strict=True):
+        for item, value in zip(numeric_specs, state.numeric, strict=True):
             pair = (value.value, item["expected"])
             numeric.append(pair)
             numeric_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
-        for item in spec.get("text", []):
+        for item in unseen_ocr(row, spec, "text", seen_ocr):
             actual = reader.ocr.read(row.frame, Box(*item["box"]))
             pair = (actual, item["expected"])
             text.append(pair)
@@ -194,6 +218,7 @@ def evaluate(corpus, config):
         "corpus_size_met": thresholds["corpus_size_met"],
         "test_reviewed": all(row.reviewed and row.sequence is not None for row in test),
         "test_locations": len({row.location for row in test}),
+        "temporal": {"context_frames": context_frames, "per_scene": gaps},
     }
 
 
@@ -231,7 +256,8 @@ def main():
             output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
             print(output)
             return 0
-        report.update(evaluate(corpus, config))
+        context = read_context(args.corpus.resolve(), [row for row in corpus if row.split == "prueba"])
+        report.update(evaluate(corpus, config, context))
     except (ValueError, KeyError, TypeError, OSError) as error:
         report["evaluation_error"] = str(error)
     try:

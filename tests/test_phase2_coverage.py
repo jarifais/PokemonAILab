@@ -45,3 +45,12 @@ def test_coverage_rejects_text_passed_off_as_numeric_field(audit):
     config = {"annotations": {frame.sha256: {"text": [{"field": "dinero", "expected": "7"}]}}}
     with pytest.raises(ValueError, match="Campo OCR"):
         audit([row], config)
+
+
+def test_ocr_repeated_field_does_not_inflate_coverage(audit):
+    a = ScreenFrame(1, 1, 1, b"\0\0\0")
+    b = ScreenFrame(2, 1, 1, b"\xff\xff\xff")
+    frames = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", f, "s1", True) for f in (a, b)]
+    field = {"field": "nivel", "min": 1, "max": 100, "expected": 6, "box": [0, 0, 8, 8]}
+    config = {"annotations": {f.sha256: {"numeric": [field]} for f in (a, b)}}
+    assert audit(frames, config)["ocr"]["nivel"]["samples"] == 1
