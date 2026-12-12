@@ -284,7 +284,7 @@ def main():
         if args.frozen:
             report["freeze_sha256"] = verify_freeze(args.frozen, args.corpus, args.config, corpus, context)
         report.update(evaluate(corpus, config, context))
-    except (ValueError, KeyError, TypeError, OSError) as error:
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         report["evaluation_error"] = str(error)
     try:
         report["human_isolation"] = human_isolation(storage)

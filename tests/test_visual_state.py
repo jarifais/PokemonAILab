@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from pokemonailab.emulators import Button, ScreenFrame
 from pokemonailab.perception import Observation, Scene
@@ -68,6 +69,7 @@ def test_pp_panel_identifies_move_selection_with_shared_or_missing_corners():
     assert state.scene.scene is Scene.BATTLE
     assert state.overlays[0].kind is Overlay.MOVE_SELECTION
     assert Button.A in state.actions
+    assert any(entity.entity is Entity.BATTLE_ELEMENT for entity in state.entities)
 
 
 def test_masked_sprite_can_match_an_odd_position_on_another_background():
@@ -81,7 +83,8 @@ def test_masked_sprite_can_match_an_odd_position_on_another_background():
     assert [(item.entity, item.box) for item in result] == [(Entity.NPC, Box(7, 5, 3, 3))]
 
 
-def test_poison_indicator_requires_the_players_visible_battle_hud():
+@pytest.mark.parametrize("code", ["DOR", "ENV", "QUE", "CON", "PAR", "ABC"])
+def test_status_indicator_requires_the_players_visible_battle_hud(code):
     class Model:
         def observe(self, frame):
             return Observation(Scene.BATTLE, 0.9, frame.frame_number, frame.sha256)
@@ -92,7 +95,7 @@ def test_poison_indicator_requires_the_players_visible_battle_hud():
 
     class Glyphs:
         def read(self, frame, box, *, max_errors=2):
-            return "ENV" if box == Box(120, 64, 24, 8) and max_errors == 0 else ""
+            return code if box == Box(120, 64, 24, 8) and max_errors == 0 else ""
 
     reader = VisualStateReader(Model(), Windows(), ocr=Glyphs())
     pixels = np.full((144, 160), 255, dtype=np.uint8)
@@ -100,4 +103,6 @@ def test_poison_indicator_requires_the_players_visible_battle_hud():
     x, y = 95, 74
     pixels[y, x+1:x+49] = pixels[y+3, x+1:x+49] = 0
     pixels[y+1:y+3, x] = pixels[y+1:y+3, x+49] = 0
-    assert any(entity.entity is Entity.STATUS_CONDITION for entity in reader.observe(frame(pixels)).entities)
+    assert any(entity.entity is Entity.STATUS_CONDITION for entity in reader.observe(frame(pixels)).entities) == (
+        code != "ABC"
+    )

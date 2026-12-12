@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+from collections import defaultdict
 from pathlib import Path
 
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import _signature, read_corpus
 from pokemonailab.visual_sequence import read_context
+from phase2_replay import ReplayEvidence, uniform_rgb
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,9 +20,11 @@ def digest(path):
 
 def snapshot(root, rows, context):
     context_manifest = root / "context" / "manifest.jsonl"
+    replay_manifest = root / "replays.json"
     return {
         "manifest": digest(root / "manifest.jsonl"),
         "context_manifest": digest(context_manifest) if context_manifest.exists() else None,
+        "replay_manifest": digest(replay_manifest) if replay_manifest.exists() else None,
         "frames": [row.frame.sha256 for row in rows],
         "context_frames": [frame.sha256 for key in sorted(context)
                            for _, frame in sorted(context[key].items())],
@@ -40,16 +44,31 @@ def build_freeze(root, config, rows, context, previous):
     test_locations = {row.location for row in test}
     test_sequences = {row.sequence for row in test if row.sequence is not None}
     test_checkpoints = {row.checkpoint_sha256 for row in test if row.checkpoint_sha256 is not None}
-    test_frames = [row.frame for row in test]
-    test_frames.extend(frame for sequence in context.values() for frame in sequence.values())
-    signatures = {_signature(frame) for frame in test_frames}
-    hashes = {frame.sha256 for frame in test_frames}
+    scored_signatures = {_signature(row.frame) for row in test}
+    scored_hashes = {row.frame.sha256 for row in test}
+    contextual = defaultdict(list)
+    test_evidence = ReplayEvidence(root, rows)
+    for key, sequence in context.items():
+        for frame in sequence.values():
+            contextual[_signature(frame)].append((key, frame))
 
-    def overlaps(frame):
+    def overlaps(key, frame, evidence):
         signature = _signature(frame)
-        return frame.sha256 in hashes or any((signature ^ other).bit_count() <= 6 for other in signatures)
+        if frame.sha256 in scored_hashes or any((signature ^ other).bit_count() <= 6 for other in scored_signatures):
+            return True
+        for other, candidates in contextual.items():
+            if (signature ^ other).bit_count() > 6:
+                continue
+            for test_key, candidate in candidates:
+                if (frame.sha256 != candidate.sha256 or not uniform_rgb(candidate)
+                        or not test_evidence.covers(test_key, candidate) or not evidence.covers(key, frame)):
+                    return True
+                if test_evidence.initial_state(test_key) == evidence.initial_state(key):
+                    return True
+        return False
 
-    if any(overlaps(row.frame) for row in rows if row.split != "prueba"):
+    if any(overlaps((row.session, row.sequence), row.frame, test_evidence)
+           for row in rows if row.split != "prueba"):
         raise ValueError("El contexto de prueba comparte fotogramas exactos o similares con desarrollo.")
     history = {}
     for location in previous:
@@ -59,20 +78,22 @@ def build_freeze(root, config, rows, context, previous):
         if any(row.session in test_sessions or row.location in test_locations
                or row.sequence in test_sequences or row.checkpoint_sha256 in test_checkpoints for row in older):
             raise ValueError("La prueba comparte sesión, ubicación, secuencia o checkpoint con el historial declarado.")
-        older_frames = [row.frame for row in older]
-        older_frames.extend(frame for sequence in older_context.values() for frame in sequence.values())
-        if any(overlaps(frame) for frame in older_frames):
+        older_evidence = ReplayEvidence(prior, older)
+        older_frames = [((row.session, row.sequence), row.frame) for row in older]
+        older_frames.extend((key, frame) for key, sequence in older_context.items() for frame in sequence.values())
+        if any(overlaps(key, frame, older_evidence) for key, frame in older_frames):
             raise ValueError("La prueba comparte fotogramas exactos o similares con el historial declarado.")
-        history[str(prior)] = snapshot(prior, older, older_context)
+        history[str(prior)] = {**snapshot(prior, older, older_context), "replays": older_evidence.fingerprints}
     sources = [*sorted((ROOT / "src/pokemonailab").rglob("*.py")),
                ROOT / "scripts/validate_phase2.py", ROOT / "scripts/benchmark_vision.py",
                ROOT / "scripts/record_vision.py", ROOT / "scripts/lab_visibility.py",
-               ROOT / "scripts/propose_lab_annotations.py", Path(__file__)]
+               ROOT / "scripts/propose_lab_annotations.py", ROOT / "scripts/phase2_replay.py", Path(__file__)]
     return {
-        "version": 1,
+        "version": 2,
         "config_sha256": digest(config),
         "sources_sha256": {path.relative_to(ROOT).as_posix(): digest(path) for path in sources},
         "corpus": snapshot(root, rows, context),
+        "replays": test_evidence.fingerprints,
         "previous": history,
     }
 

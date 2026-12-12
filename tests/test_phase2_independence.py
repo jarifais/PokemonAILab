@@ -1,3 +1,4 @@
+import hashlib
 import json
 import random
 from pathlib import Path
@@ -73,3 +74,78 @@ def test_causal_black_frame_can_conflict_with_other_corpus(tmp_path, monkeypatch
     manifest.write_text(json.dumps(item) + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match="posterior"):
         read_context(reserved, rows)
+
+
+@pytest.mark.parametrize("case", ["uniforme", "imagen", "puntuada", "estado_compartido", "sin_reproduccion"])
+def test_exception_requires_independent_reproduction_and_unscored_context(tmp_path, monkeypatch, case):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from phase2_freeze import build_freeze
+    from phase2_replay import ReplayEvidence
+
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    reserved, history = tmp_path / "reserved", tmp_path / "history"
+    pixels = graphics(5) if case == "imagen" else bytes(160 * 144 * 3)
+    sample = ScreenFrame(1, 160, 144, pixels)
+    rows = make_corpus(reserved, pixels if case == "puntuada" else graphics(4), checkpoint="a" * 64)
+    older = make_corpus(history, pixels, checkpoint="b" * 64)
+    context = {("reserved", "reserved"): {1: sample}}
+    for path in (reserved, history):
+        if path == history and case == "sin_reproduccion":
+            continue
+        entry = {"sesion": path.name, "secuencia": path.name}
+        (path / "replays.json").write_text(json.dumps([entry]), encoding="utf-8")
+
+    def replay(self, key):
+        self.fingerprints[json.dumps(key, ensure_ascii=False)] = {
+            "estado": "shared" if case == "estado_compartido" else key[0],
+        }
+        return ({1: sample.sha256} if self.root == reserved else {2: older[0].frame.sha256})
+
+    monkeypatch.setattr(ReplayEvidence, "replay", replay)
+    if case == "uniforme":
+        assert build_freeze(reserved, config, rows, context, [history])["replays"]
+    else:
+        with pytest.raises(ValueError, match="exactos o similares"):
+            build_freeze(reserved, config, rows, context, [history])
+
+
+def test_replay_checks_real_emulator_hash_and_button_timing(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pokemonailab.emulators import Button, PyBoyEmulator
+    from pokemonailab.perception import Scene
+    from pokemonailab.visual_corpus import VisualSample
+    from synthetic_rom import write_synthetic_rom
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import phase2_replay
+
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb")
+    checkpoint_path = tmp_path / "seed.palstate"
+    with PyBoyEmulator(rom) as emulator:
+        emulator.step(480)
+        checkpoint = emulator.save_checkpoint()
+        checkpoint_path.write_bytes(checkpoint.to_bytes())
+        emulator.press(Button.A, 2)
+        context = emulator.step(3)
+        scored = emulator.step(4)
+    sha256 = hashlib.sha256(checkpoint_path.read_bytes()).hexdigest()
+    monkeypatch.setattr(phase2_replay, "locate_red", lambda storage, digest: SimpleNamespace(path=rom, sha256=digest))
+    (tmp_path / "session.json").write_text(json.dumps({
+        "checkpoint_sha256": sha256, "rom_sha256": checkpoint.rom_sha256, "planned_frames": 10,
+        "steps": [{"boton": "a", "pulsacion": 2, "espera": 7}],
+    }), encoding="utf-8")
+    (tmp_path / "replays.json").write_text(json.dumps([{
+        "sesion": "s", "secuencia": "q", "directorio": str(tmp_path), "checkpoint": str(checkpoint_path),
+    }]), encoding="utf-8")
+    path = tmp_path / "captures.jsonl"
+    row = VisualSample(Scene.MAP, "prueba", "s", "0", scored, "q", True, sha256)
+    steps = [{"fotograma": frame.frame_number, "sha256": frame.sha256} for frame in (context, scored)]
+    path.write_text("\n".join(map(json.dumps, steps)), encoding="utf-8")
+    evidence = phase2_replay.ReplayEvidence(tmp_path, [row])
+    assert evidence.covers(("s", "q"), context)
+    steps[0]["sha256"] = "0" * 64
+    path.write_text("\n".join(map(json.dumps, steps)), encoding="utf-8")
+    with pytest.raises(ValueError, match="diverge"):
+        phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)

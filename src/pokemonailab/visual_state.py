@@ -6,7 +6,7 @@ from typing import Protocol
 
 from .emulators import Button, ScreenFrame
 from .perception import Observation, Scene
-from .visual_entities import Box, Detection, Entity, EntityRecognizer, SpanishGlyphReader
+from .visual_entities import Box, Detection, Entity, EntityRecognizer, SpanishGlyphReader, STATUS_CODES
 from .visual_fields import locate_fields
 from .visual_windows import WindowGeometry, battle_health_bars, battle_opponent
 
@@ -99,6 +99,24 @@ class VisualStateReader:
                 kind = Overlay.MOVE_SELECTION if has_move_panel else Overlay.BATTLE_COMMANDS
             overlays.append(Window(kind, box))
         detections = self.entities.observe(frame) if self.entities else []
+        detections = [
+            item for item in detections
+            if item.entity != Entity.BATTLE_POKEMON
+            or (battle and (not has_move_panel or item.box.iou(move_panel) == 0))
+        ]
+        detections.extend(Detection(Entity.BATTLE_ELEMENT, box, 0.95)
+                          for box in sorted(command_boxes, key=lambda item: (item.x, item.width)))
+        if has_move_panel:
+            detections.append(Detection(Entity.BATTLE_ELEMENT, move_panel, 0.95))
+        if self.ocr and command_boxes and not has_move_panel:
+            for label, box in (("LUCHA", Box(80, 112, 40, 8)), ("OBJ.", Box(80, 128, 32, 8)),
+                               ("ESC", Box(128, 128, 24, 8))):
+                if self.ocr.read(frame, box) == label:
+                    detections.append(Detection(Entity.MENU_OPTION, box, 0.95))
+        if self.ocr and Box(0, 0, 88, 56) in boxes and Box(32, 16, 128, 88) not in boxes:
+            for label, box in (("COMPRAR", Box(16, 8, 56, 8)), ("VENDER", Box(16, 24, 48, 8))):
+                if self.ocr.read(frame, box) == label:
+                    detections.append(Detection(Entity.MENU_OPTION, box, 0.95))
         health = battle_health_bars(frame, scan_shift=True) if battle or scene.scene is Scene.MAP else []
         if battle and len(health) < 2:
             health = battle_health_bars(frame)
@@ -110,7 +128,7 @@ class VisualStateReader:
                 detections.append(Detection(Entity.BATTLE_POKEMON, opponent, 0.85))
             status = Box(120, 64, 24, 8)
             if (self.ocr and Box(95, 74, 50, 4) in health
-                    and self.ocr.read(frame, status, max_errors=0) == "ENV"):
+                    and self.ocr.read(frame, status, max_errors=0) in STATUS_CODES):
                 detections.append(Detection(Entity.STATUS_CONDITION, status, 0.95))
         detections.extend(
             Detection(Entity.DIALOGUE_BOX, window.box, 0.95)
@@ -126,6 +144,13 @@ class VisualStateReader:
             )
             auto_regions = tuple(NumericRegion(name, box, 0, maximum) for name, box, maximum in regions)
             located_text = tuple(TextObservation(*reading) for reading in readings)
+            if has_move_panel:
+                detections.extend(
+                    Detection(Entity.MENU_OPTION, Box(reading.box.x, reading.box.y, len(reading.value) * 8, 8), 0.9)
+                    for reading in located_text
+                    if reading.name == "movimiento" and reading.value[0].isalpha()
+                    and all(character.isalpha() or character in " -" for character in reading.value)
+                )
         if self.ocr and has_dialogue:
             text = tuple(self.ocr.read(frame, Box(8, y, 144, 8)) for y in (112, 128))
         values = tuple(

@@ -26,6 +26,9 @@ class Entity(StrEnum):
     INTERACTIVE = "elemento_interactivo"
 
 
+STATUS_CODES = frozenset({"DOR", "ENV", "QUE", "CON", "PAR"})
+
+
 @dataclass(frozen=True, slots=True)
 class Box:
     x: int
