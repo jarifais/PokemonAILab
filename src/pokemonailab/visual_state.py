@@ -72,15 +72,22 @@ class VisualStateReader:
         boxes = self.windows.locate(frame)
         overlays = []
         actions = ()
-        # Los rectángulos auxiliares se distinguen por posición y contexto confirmado.
-        has_move_panel = battle and any(box.x == 0 and box.y == 64 for box in boxes)
+        move_panel = Box(0, 64, 88, 40)
+        # La lista de ataques puede compartir bordes con el recuadro de PP y tipo.
+        has_move_panel = battle and move_panel in boxes
+        command_boxes = {
+            box for box in boxes if battle and box.y == 96 and box.x >= 56 and box.x + box.width == 160
+        }
+        if has_move_panel or command_boxes:
+            actions = (Button.UP, Button.DOWN, Button.A, Button.B)
         for box in boxes:
             kind = Overlay.WINDOW
-            if box == dialogue:
+            if box == dialogue and not actions:
                 kind = Overlay.DIALOGUE
-            if battle and box.y == 96 and box.x >= 56 and box.x + box.width == 160:
+            if has_move_panel and box == move_panel:
+                kind = Overlay.MOVE_SELECTION
+            elif box in command_boxes:
                 kind = Overlay.MOVE_SELECTION if has_move_panel else Overlay.BATTLE_COMMANDS
-                actions = (Button.UP, Button.DOWN, Button.A, Button.B)
             overlays.append(Window(kind, box))
         detections = self.entities.observe(frame) if self.entities else []
         if battle:

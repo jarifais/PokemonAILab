@@ -1,9 +1,10 @@
 import numpy as np
 
-from pokemonailab.emulators import ScreenFrame
+from pokemonailab.emulators import Button, ScreenFrame
 from pokemonailab.perception import Observation, Scene
 from pokemonailab.visual_entities import Box, SpanishGlyphReader, text_metrics
 from pokemonailab.visual_windows import TemporalSceneRecognizer
+from pokemonailab.visual_state import Overlay, VisualStateReader
 
 
 def frame(image, number=0):
@@ -51,3 +52,19 @@ def test_battle_context_is_causal_and_does_not_cross_reset_or_gap():
     assert tracker.observe(frame(pixels, 14)).scene is Scene.DIALOGUE
     tracker.observe(frame(pixels, 10))
     assert tracker.observe(frame(pixels, 80)).scene is Scene.DIALOGUE
+
+
+def test_pp_panel_identifies_move_selection_with_shared_or_missing_corners():
+    class Model:
+        def observe(self, frame):
+            return Observation(Scene.BATTLE, 0.9, frame.frame_number, frame.sha256)
+
+    class Windows:
+        def locate(self, frame):
+            return [Box(0, 64, 88, 40)]
+
+    reader = VisualStateReader(Model(), Windows())
+    state = reader.observe(frame(np.full((144, 160), 255, dtype=np.uint8)))
+    assert state.scene.scene is Scene.BATTLE
+    assert state.overlays[0].kind is Overlay.MOVE_SELECTION
+    assert Button.A in state.actions
