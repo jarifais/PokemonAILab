@@ -27,6 +27,62 @@ NUMERIC_FIELDS = set("ps_actual ps_maximo nivel ataque defensa velocidad especia
 TEXT_FIELDS = {"nombre", "movimiento", "dialogo"}
 
 
+def entity_scope(spec):
+    coverage = spec.get("exhaustive_entities", False)
+    if coverage is True:
+        return set(Entity)
+    if isinstance(coverage, list):
+        return {Entity(label) for label in coverage}
+    return set()
+
+
+def coverage_matrix(corpus, config):
+    test = [row for row in corpus if row.split == "prueba"]
+    scenes = {scene: {"frames": 0, "reviewed": 0, "locations": set()} for scene in Scene}
+    entities = {entity: {"positive": 0, "negative": 0, "sequences": set()} for entity in Entity}
+    ocr = {field: {"samples": 0, "sequences": set()} for field in sorted(NUMERIC_FIELDS | TEXT_FIELDS)}
+    for row in test:
+        scene = scenes[row.scene]
+        scene["frames"] += 1
+        scene["reviewed"] += int(row.reviewed)
+        scene["locations"].add(row.location)
+        if not row.reviewed:
+            continue
+        key = (row.session, row.sequence) if row.sequence else None
+        spec = config.get("annotations", {}).get(row.frame.sha256, {})
+        labels = Counter(Entity(item["entity"]) for item in spec.get("entities", []))
+        for label in entity_scope(spec):
+            entity = entities[label]
+            entity["positive"] += labels[label]
+            entity["negative"] += int(labels[label] == 0)
+            if labels[label] and key:
+                entity["sequences"].add(key)
+        for kind, allowed in (("numeric", NUMERIC_FIELDS), ("text", TEXT_FIELDS)):
+            for item in spec.get(kind, []):
+                field = item["field"]
+                if field not in allowed:
+                    raise ValueError(f"Campo OCR incompatible con {kind}: {field}.")
+                if kind == "numeric" and (type(item["expected"]) is not int
+                                          or not item["min"] <= item["expected"] <= item["max"]):
+                    raise ValueError(f"Valor de referencia inválido: {field}.")
+                if kind == "text" and (not isinstance(item["expected"], str) or not item["expected"].strip()):
+                    raise ValueError(f"Texto de referencia vacío o inválido: {field}.")
+                ocr[field]["samples"] += 1
+                if key:
+                    ocr[field]["sequences"].add(key)
+    for scene in scenes.values():
+        scene["locations"] = sorted(scene["locations"])
+    for entity in entities.values():
+        entity["sequences"] = len(entity["sequences"])
+        entity["missing_positives"] = max(0, 20 - entity["positive"])
+        entity["missing_sequences"] = max(0, 2 - entity["sequences"])
+        entity["needs_negative"] = entity["negative"] == 0
+    for field in ocr.values():
+        field["sequences"] = len(field["sequences"])
+        field["missing"] = field["samples"] == 0
+    return {"scenes": scenes, "entities": entities, "ocr": ocr}
+
+
 def build_reader(config, training):
     def frame(row):
         return training[row["sha256"]]
@@ -64,6 +120,8 @@ def evaluate(corpus, config):
     negatives = Counter()
     numeric = []
     text = []
+    numeric_by_field = defaultdict(list)
+    text_by_field = defaultdict(list)
     fields = Counter()
     latency = []
     sequence = None
@@ -72,7 +130,7 @@ def evaluate(corpus, config):
         if key != sequence or row.sequence is None:
             reader.model.reset()
         sequence = key
-        spec = annotations.get(row.frame.sha256, {})
+        spec = annotations.get(row.frame.sha256, {}) if row.reviewed else {}
         regions = tuple(
             NumericRegion(item["field"], Box(*item["box"]), item["min"], item["max"])
             for item in spec.get("numeric", [])
@@ -80,22 +138,28 @@ def evaluate(corpus, config):
         start = time.perf_counter_ns()
         state = reader.observe(row.frame, numeric=regions)
         matrix[row.scene][state.scene.scene] += 1
-        if spec.get("exhaustive_entities") is True:
-            expected = [(Entity(item["entity"]), Box(*item["box"])) for item in spec["entities"]]
-            entity_examples.append((state.entities, expected))
+        scope = entity_scope(spec)
+        if scope:
+            expected = [(Entity(item["entity"]), Box(*item["box"]))
+                        for item in spec.get("entities", []) if Entity(item["entity"]) in scope]
+            entity_examples.append(([detection for detection in state.entities if detection.entity in scope], expected))
             present = {label for label, _ in expected}
-            for label in Entity:
+            for label in scope:
                 if label in present:
                     if row.sequence is not None:
                         positives[label].add(key)
                 else:
                     negatives[label] += 1
         for item, value in zip(spec.get("numeric", []), state.numeric, strict=True):
-            numeric.append((value.value, item["expected"]))
+            pair = (value.value, item["expected"])
+            numeric.append(pair)
+            numeric_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
         for item in spec.get("text", []):
             actual = reader.ocr.read(row.frame, Box(*item["box"]))
-            text.append((actual, item["expected"]))
+            pair = (actual, item["expected"])
+            text.append(pair)
+            text_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
         latency.append((time.perf_counter_ns() - start) / 1e6)
     recall = {label: row[label]/sum(row.values()) if sum(row.values()) else None for label, row in matrix.items()}
@@ -112,6 +176,10 @@ def evaluate(corpus, config):
         )
     ocr = text_metrics(text, numeric)
     ocr["field_support"] = dict(fields)
+    ocr["by_field"] = {
+        field: text_metrics(text_by_field[field], numeric_by_field[field])
+        for field in sorted(NUMERIC_FIELDS | TEXT_FIELDS)
+    }
     ocr["missing_fields"] = sorted((NUMERIC_FIELDS | TEXT_FIELDS) - fields.keys())
     ocr["passed"] = (
         not ocr["missing_fields"]
@@ -147,6 +215,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path)
     parser.add_argument("config", type=Path)
+    parser.add_argument("--coverage-only", action="store_true", help="Cuenta evidencias revisadas sin inferencia.")
     args = parser.parse_args()
     storage = LocalStorage()
     output = Path(tempfile.mkdtemp(prefix="phase2-", dir=storage.directory("vision"))) / "report.json"
@@ -157,6 +226,11 @@ def main():
         report["integrity"] = all(report["corpus"].values())
         config = json.loads(args.config.read_text(encoding="utf-8-sig"))
         report["definitive"] = config.get("definitive") is True
+        report["coverage"] = coverage_matrix(corpus, config)
+        if args.coverage_only:
+            output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(output)
+            return 0
         report.update(evaluate(corpus, config))
     except (ValueError, KeyError, TypeError, OSError) as error:
         report["evaluation_error"] = str(error)
