@@ -8,6 +8,7 @@ from .emulators import Button, ScreenFrame
 from .perception import Observation, Scene
 from .visual_entities import Box, Detection, Entity, EntityRecognizer, SpanishGlyphReader, STATUS_CODES
 from .visual_fields import locate_fields
+from .visual_sprites import VisualSpriteSegmenter
 from .visual_terrain import TerrainObservation, TileTerrainRecognizer
 from .visual_windows import WindowGeometry, battle_health_bars, battle_opponent
 
@@ -69,6 +70,7 @@ class VisualStateReader:
         self, model: SceneModel, windows: WindowGeometry, *,
         entities: EntityRecognizer | None = None, ocr: SpanishGlyphReader | None = None,
         temporal: bool = False, terrain: TileTerrainRecognizer | None = None,
+        sprites: VisualSpriteSegmenter | None = None,
     ):
         self.model = model
         self.windows = windows
@@ -76,6 +78,7 @@ class VisualStateReader:
         self.ocr = ocr
         self.temporal = temporal
         self.terrain = terrain
+        self.sprites = sprites
 
     def observe(self, frame: ScreenFrame, *, numeric: tuple[NumericRegion, ...] | None = None) -> VisualState:
         scene = self.model.observe(frame)
@@ -169,9 +172,15 @@ class VisualStateReader:
                 for value in values if value.name == "nivel" and value.value is not None
             )
         terrain = ()
-        if self.terrain and scene.scene in (Scene.MAP, Scene.DIALOGUE):
-            foreground = [hit.box for hit in detections if hit.entity in (Entity.PLAYER, Entity.NPC, Entity.ITEM)]
-            terrain = self.terrain.observe(frame, occluded=[*boxes, *foreground])
-            detections.extend(self.terrain.entities(terrain))
+        if scene.scene in (Scene.MAP, Scene.DIALOGUE):
+            if self.sprites:
+                actors = [hit.box for hit in detections if hit.entity in (Entity.PLAYER, Entity.NPC, Entity.ITEM)]
+                detections.extend(self.sprites.observe(frame, occluded=boxes, actors=actors))
+            if self.terrain:
+                foreground = [hit.box for hit in detections if hit.entity in (Entity.PLAYER, Entity.NPC, Entity.ITEM)]
+                terrain = self.terrain.observe(frame, occluded=[*boxes, *foreground])
+                for hit in self.terrain.entities(terrain):
+                    if all(other.entity != hit.entity or other.box.iou(hit.box) < 0.4 for other in detections):
+                        detections.append(hit)
         return VisualState(scene, tuple(detections), tuple(overlays), text, values, actions, self.temporal,
                            located_text, terrain)

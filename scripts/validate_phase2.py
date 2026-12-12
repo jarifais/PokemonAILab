@@ -16,6 +16,7 @@ from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import SPLITS, read_corpus
 from pokemonailab.visual_entities import Box, Entity, EntityRecognizer, SpanishGlyphReader, entity_metrics, text_metrics
+from pokemonailab.visual_sprites import VisualSpriteSegmenter
 from pokemonailab.visual_state import VisualStateReader
 from pokemonailab.visual_terrain import ENTITY_BY_TERRAIN, Terrain, TileTerrainRecognizer
 from pokemonailab.visual_sequence import ordered_events, read_context
@@ -70,6 +71,8 @@ def coverage_matrix(corpus, config):
             types = entities[label].setdefault("detectors", [])
             if "tiles" not in types:
                 types.append("tiles")
+    if config.get("sprite_background"):
+        entities[Entity.NPC].setdefault("detectors", []).append("segmentacion")
     ocr = {field: {"samples": 0, "sequences": set()} for field in sorted(NUMERIC_FIELDS | TEXT_FIELDS)}
     seen_ocr = set()
     for row in test:
@@ -139,7 +142,9 @@ def build_reader(config, training):
     )
     terrain = config.get("terrain", [])
     tiles = TileTerrainRecognizer((row["appearance"], frame(row), box(row)) for row in terrain) if terrain else None
-    return VisualStateReader(model, geometry, entities=labels, ocr=ocr, temporal=True, terrain=tiles)
+    background = config.get("sprite_background", [])
+    sprites = VisualSpriteSegmenter((frame(row), box(row)) for row in background) if background else None
+    return VisualStateReader(model, geometry, entities=labels, ocr=ocr, temporal=True, terrain=tiles, sprites=sprites)
 
 
 def localized_value(readings, item, default):
