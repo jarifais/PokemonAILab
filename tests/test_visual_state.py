@@ -2,7 +2,7 @@ import numpy as np
 
 from pokemonailab.emulators import Button, ScreenFrame
 from pokemonailab.perception import Observation, Scene
-from pokemonailab.visual_entities import Box, SpanishGlyphReader, text_metrics
+from pokemonailab.visual_entities import Box, Entity, EntityRecognizer, SpanishGlyphReader, text_metrics
 from pokemonailab.visual_windows import TemporalSceneRecognizer
 from pokemonailab.visual_state import Overlay, VisualStateReader
 
@@ -68,3 +68,14 @@ def test_pp_panel_identifies_move_selection_with_shared_or_missing_corners():
     assert state.scene.scene is Scene.BATTLE
     assert state.overlays[0].kind is Overlay.MOVE_SELECTION
     assert Button.A in state.actions
+
+
+def test_masked_sprite_can_match_an_odd_position_on_another_background():
+    template = np.full((3, 3), 255, dtype=np.uint8)
+    template[1, 1:3] = [20, 50]
+    target = np.full((12, 12), 160, dtype=np.uint8)
+    target[6, 8:10] = [20, 50]
+    mask = bytes((0, 0, 0, 0, 1, 1, 0, 0, 0))
+    reader = EntityRecognizer([], masked=[(Entity.NPC, frame(template), Box(0, 0, 3, 3), mask)])
+    result = reader.observe(frame(target), threshold=1)
+    assert [(item.entity, item.box) for item in result] == [(Entity.NPC, Box(7, 5, 3, 3))]

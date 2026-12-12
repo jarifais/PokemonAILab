@@ -61,8 +61,18 @@ class Detection:
 
 
 class EntityRecognizer:
-    def __init__(self, examples: Iterable[tuple[Entity, ScreenFrame, Box]]):
+    def __init__(
+        self, examples: Iterable[tuple[Entity, ScreenFrame, Box]], *,
+        masked: Iterable[tuple[Entity, ScreenFrame, Box, bytes]] = (),
+    ):
         self._templates = [(label, box.crop(luma(frame)).astype(np.float32)) for label, frame, box in examples]
+        self._masked = []
+        for label, frame, box, mask in masked:
+            target = box.crop(luma(frame)).astype(np.float32)
+            if len(mask) != target.size or not any(mask):
+                raise ValueError("Máscara vacía o con dimensiones incompatibles.")
+            foreground = np.frombuffer(mask, dtype=np.uint8).reshape(target.shape) != 0
+            self._masked.append((label, target, foreground))
 
     def observe(self, frame: ScreenFrame, *, stride: int = 2, threshold: float = 0.97) -> list[Detection]:
         if type(stride) is not int or stride < 1 or not 0 < threshold <= 1:
@@ -79,6 +89,17 @@ class EntityRecognizer:
                 detections.extend(
                     Detection(label, Box(int(x) * stride, y, w, h), float(matches[x]))
                     for x in np.flatnonzero(matches >= threshold)
+                )
+        # Los sprites pueden ocupar píxeles impares y aparecer sobre fondos distintos.
+        for label, template, mask in self._masked:
+            if template.shape[0] > frame.height or template.shape[1] > frame.width:
+                continue
+            windows = np.lib.stride_tricks.sliding_window_view(pixels, template.shape)
+            for y, row in enumerate(windows):
+                similarity = 1 - np.abs(row[:, mask] - template[mask]).mean(axis=1) / 255
+                detections.extend(
+                    Detection(label, Box(int(x), y, template.shape[1], template.shape[0]), float(similarity[x]))
+                    for x in np.flatnonzero(similarity >= threshold)
                 )
         kept: list[Detection] = []
         for detection in sorted(detections, key=lambda item: -item.confidence):

@@ -6,6 +6,7 @@
 - Seguimiento causal de combates, reconocimiento de siluetas y representación de recuadros superpuestos.
 - OCR numérico con abstención ante el menor desacuerdo de glifos y métricas de texto y campos.
 - Checkpoints reanudables de CNN con comprobación del corpus. La fase 2 sigue en validación.
+- Exploración por fronteras con desplazamiento visual, catálogo privado de glifos, plantillas enmascaradas y comando único de validación.
 
 ## 0.1.0 · 2026-12-09
 

@@ -122,6 +122,7 @@ class TemporalSceneRecognizer:
         self._mask_steps = 0
         self._last_battle: int | None = None
         self._last_wipe: int | None = None
+        self._last_flash: int | None = None
 
     def observe(self, frame: ScreenFrame) -> Observation:
         previous = self._previous
@@ -135,6 +136,7 @@ class TemporalSceneRecognizer:
             self._mask_steps = 0
             self._last_battle = frame.frame_number if result.scene is Scene.BATTLE else None
             self._last_wipe = None
+            self._last_flash = None
             return result
         before = luma(previous).astype(np.int16)
         after = luma(frame).astype(np.int16)
@@ -154,6 +156,7 @@ class TemporalSceneRecognizer:
                 return Observation(Scene.TRANSITION, 0.75, frame.frame_number, result.frame_sha256)
         if result.scene is Scene.BATTLE:
             self._last_battle = frame.frame_number
+            self._last_flash = None
             return result
         white_field = (after[:88] > 224).mean()
         if result.scene in (Scene.DIALOGUE, Scene.UNKNOWN) and 0.75 < white_field < 0.995:
@@ -169,5 +172,8 @@ class TemporalSceneRecognizer:
         # Un fundido conserva las posiciones y cambia el brillo en la misma dirección.
         changed = np.abs(delta) >= 30
         if changed.mean() >= 0.35 and max((delta >= 30).mean(), (delta <= -30).mean()) >= 0.92 * changed.mean():
+            self._last_flash = frame.frame_number
             return Observation(Scene.TRANSITION, 0.8, frame.frame_number, result.frame_sha256)
+        if self._last_flash is not None and frame.frame_number - self._last_flash <= 12:
+            return Observation(Scene.TRANSITION, 0.7, frame.frame_number, result.frame_sha256)
         return result

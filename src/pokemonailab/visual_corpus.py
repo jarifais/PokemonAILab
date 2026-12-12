@@ -19,6 +19,8 @@ class VisualSample:
     session: str
     location: str
     frame: ScreenFrame
+    sequence: str | None = None
+    reviewed: bool = False
 
 
 def _signature(frame: ScreenFrame) -> int:
@@ -86,7 +88,10 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
                         raise ValueError(f"Fotograma similar en otra partición ({other_name}).")
                 seen.add(digest)
                 signatures.append((split, path.name, signature))
-                result.append(VisualSample(Scene(row["escena"]), split, session, location, frame))
+                result.append(VisualSample(
+                    Scene(row["escena"]), split, session, location, frame, sequence,
+                    row.get("origen_etiqueta") == "revision_visual",
+                ))
             except (KeyError, AttributeError, TypeError, OSError, ValueError) as error:
                 raise ValueError(f"Manifiesto, línea {line_number}: {error}") from error
     if not result:
