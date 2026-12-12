@@ -96,14 +96,17 @@ def main():
         if type(advance) is not int or type(hold) is not int or not 1 <= advance <= 3600 or not 1 <= hold <= 120:
             parser.error("Paso con duración fuera de los límites.")
         capture = row.get("captura", False) is True
+        save_checkpoint = row.get("guardar_checkpoint", False)
+        if type(save_checkpoint) is not bool or (save_checkpoint and (not capture or args.checkpoint is None)):
+            parser.error("guardar_checkpoint requiere una captura en modo laboratorio.")
         expected = row.get("sha256")
         npc_before = row.get("npc_antes_sha256")
         if npc_before is not None and (not args.reference_oam or button is not Button.A or not capture
                                       or not expected or not isinstance(npc_before, str)):
             parser.error("npc_antes_sha256 requiere OAM, pulsación A, captura y huella posterior.")
-        actions.append((button, advance, hold, capture, expected, npc_before))
+        actions.append((button, advance, hold, capture, expected, npc_before, save_checkpoint))
     duration = sum(advance + (hold + 1 if button is not None else 0)
-                   for button, advance, hold, _, _, _ in actions)
+                   for button, advance, hold, _, _, _, _ in actions)
     if args.max_frames is not None and not 1 <= duration <= args.max_frames:
         parser.error(f"El plan necesita {duration} fotogramas y excede el presupuesto indicado.")
 
@@ -137,7 +140,7 @@ def main():
         with (output / "captures.jsonl").open("x", encoding="utf-8") as manifest:
             previous_capture = None
 
-            def save(frame, *, context_only=False, npc_before=None):
+            def save(frame, *, context_only=False, npc_before=None, save_checkpoint=False):
                 nonlocal previous_capture
                 name = f"{frame.frame_number}.rgb"
                 (output / name).write_bytes(frame.rgb)
@@ -159,9 +162,16 @@ def main():
                         metadata["propuesta_npc"] = {"box": box, "antes_sha256": npc_before,
                                                      "requiere_revision": True}
                     previous_capture = (frame, tiles)
+                if save_checkpoint:
+                    state = emulator.save_checkpoint().to_bytes()
+                    state_name = f"{frame.frame_number}.palstate"
+                    (output / state_name).write_bytes(state)
+                    metadata["checkpoint_generado"] = {
+                        "archivo": state_name, "sha256": hashlib.sha256(state).hexdigest(),
+                    }
                 manifest.write(json.dumps(metadata) + "\n")
 
-            for button, advance, hold, capture, expected, npc_before in actions:
+            for button, advance, hold, capture, expected, npc_before, save_checkpoint in actions:
                 if button is not None:
                     emulator.press(button, hold)
                 if capture and args.context_step:
@@ -172,7 +182,7 @@ def main():
                 if expected is not None and frame.sha256 != expected:
                     raise ValueError(f"El plan divergió en el fotograma {frame.frame_number}.")
                 if capture:
-                    save(frame, npc_before=npc_before)
+                    save(frame, npc_before=npc_before, save_checkpoint=save_checkpoint)
     print(output)
 
 

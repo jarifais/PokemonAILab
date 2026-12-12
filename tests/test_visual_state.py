@@ -79,3 +79,25 @@ def test_masked_sprite_can_match_an_odd_position_on_another_background():
     reader = EntityRecognizer([], masked=[(Entity.NPC, frame(template), Box(0, 0, 3, 3), mask)])
     result = reader.observe(frame(target), threshold=1)
     assert [(item.entity, item.box) for item in result] == [(Entity.NPC, Box(7, 5, 3, 3))]
+
+
+def test_poison_indicator_requires_the_players_visible_battle_hud():
+    class Model:
+        def observe(self, frame):
+            return Observation(Scene.BATTLE, 0.9, frame.frame_number, frame.sha256)
+
+    class Windows:
+        def locate(self, frame):
+            return []
+
+    class Glyphs:
+        def read(self, frame, box, *, max_errors=2):
+            return "ENV" if box == Box(120, 64, 24, 8) and max_errors == 0 else ""
+
+    reader = VisualStateReader(Model(), Windows(), ocr=Glyphs())
+    pixels = np.full((144, 160), 255, dtype=np.uint8)
+    assert not reader.observe(frame(pixels)).entities
+    x, y = 95, 74
+    pixels[y, x+1:x+49] = pixels[y+3, x+1:x+49] = 0
+    pixels[y+1:y+3, x] = pixels[y+1:y+3, x+49] = 0
+    assert any(entity.entity is Entity.STATUS_CONDITION for entity in reader.observe(frame(pixels)).entities)

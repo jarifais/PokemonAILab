@@ -35,14 +35,19 @@ def load_session(directory):
     return rows
 
 
-def pattern_from(row, box):
+def pattern_from(row, box, anchors=None):
     x, y, width, height = box
     if min(width, height) < 8 or any(value % 8 for value in box):
         raise ValueError("La referencia debe contener celdas completas de 8 × 8.")
+    if anchors is None:
+        anchors = [(dx, dy) for dy in range(0, height, 8) for dx in range(0, width, 8)]
+    elif len(anchors) < 2 or any(
+        dx % 8 or dy % 8 or not (0 <= dx < width and 0 <= dy < height) for dx, dy in anchors
+    ) or len({tuple(anchor) for anchor in anchors}) != len(anchors):
+        raise ValueError("Las anclas deben ser celdas distintas dentro de la referencia.")
     cells = {(cx, cy): digest for cx, cy, digest in row["visibilidad_laboratorio"]["celdas"]}
     try:
-        return {(dx, dy): cells[x + dx, y + dy]
-                for dy in range(0, height, 8) for dx in range(0, width, 8)}
+        return {(dx, dy): cells[x + dx, y + dy] for dx, dy in anchors}
     except KeyError as error:
         raise ValueError("La referencia contiene celdas sin visibilidad comprobada.") from error
 
@@ -52,7 +57,11 @@ def proposals(row, patterns):
     cells = {(x, y): digest for x, y, digest in evidence["celdas"]}
     result = {}
     for entity, width, height, pattern, source in patterns:
-        for x, y in cells:
+        dx0, dy0 = next(iter(pattern))
+        for cx, cy in cells:
+            x, y = cx - dx0, cy - dy0
+            if not (0 <= x <= 160 - width and 0 <= y <= 144 - height):
+                continue
             if all(cells.get((x + dx, y + dy)) == digest for (dx, dy), digest in pattern.items()):
                 result.setdefault((entity, x, y, width, height), set()).add(source)
     if interaction := row.get("propuesta_npc"):
@@ -85,7 +94,8 @@ def main():
         if row["sha256"] != spec["sha256"]:
             raise ValueError("La huella de la referencia visual ha cambiado.")
         _, _, width, height = spec["box"]
-        patterns.append((Entity(spec["entity"]), width, height, pattern_from(row, spec["box"]), row["sha256"]))
+        pattern = pattern_from(row, spec["box"], spec.get("anclas"))
+        patterns.append((Entity(spec["entity"]), width, height, pattern, row["sha256"]))
     with args.output.open("x", encoding="utf-8") as output:
         for directory in args.sessions:
             for row in load_session(directory).values():

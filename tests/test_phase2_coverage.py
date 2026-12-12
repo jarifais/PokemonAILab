@@ -119,6 +119,24 @@ def test_locates_pc_quantity_inside_the_visible_spinner():
     assert locate_fields(frame, Scene.MENU, Glyphs(), windows=[], **options) == ([], [])
 
 
+def test_locates_purchase_quantity_with_shop_labels_and_spinner():
+    from pokemonailab.visual_entities import Box
+    from pokemonailab.visual_fields import locate_fields
+
+    class Glyphs:
+        def read(self, frame, box):
+            return {Box(104, 0, 32, 8): "DIN.", Box(16, 8, 56, 8): "COMPRAR",
+                    Box(64, 80, 8, 8): "x"}.get(box, "")
+
+    frame = ScreenFrame(1, 160, 144, bytes(160 * 144 * 3))
+    options = dict(dialogue=False, moves=False)
+    spinner = Box(56, 72, 104, 24)
+    regions, _ = locate_fields(frame, Scene.MENU, Glyphs(), windows=[spinner], **options)
+    assert regions == [("dinero", Box(96, 8, 48, 8), 999999), ("cantidad", Box(72, 80, 16, 8), 99)]
+    regions, _ = locate_fields(frame, Scene.MENU, Glyphs(), windows=[], **options)
+    assert regions == [("dinero", Box(96, 8, 48, 8), 999999)]
+
+
 def test_battle_opponent_uses_only_pixels_inside_the_rival_area():
     from pokemonailab.visual_entities import Box
     from pokemonailab.visual_windows import battle_opponent

@@ -76,4 +76,8 @@ def locate_fields(frame, scene, ocr, *, dialogue, moves, windows):
     if Box(120, 72, 40, 24) in windows:
         if read(128, 80, 8).lower() == "x":
             number("cantidad", 136, 80, 16, 99)
+    if read(104, 0, 32) == "DIN." and read(16, 8, 56) == "COMPRAR":
+        number("dinero", 96, 8, 48, 999999)
+        if Box(56, 72, 104, 24) in windows and read(64, 80, 8).lower() == "x":
+            number("cantidad", 72, 80, 16, 99)
     return numeric, text

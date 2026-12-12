@@ -41,3 +41,16 @@ def test_tile_proposal_requires_every_visible_cell(scripts):
     assert proposals(target, patterns) == [
         {"entity": Entity.DOOR, "box": [8, 0, 8, 16], "referencias": ["reference"]},
     ]
+
+
+def test_sparse_anchors_preserve_box_origin_and_reject_missing_corners(scripts):
+    from propose_lab_annotations import pattern_from, proposals
+    from pokemonailab.visual_entities import Entity
+
+    reference = {"visibilidad_laboratorio": {"celdas": [[16, 8, "one"], [24, 16, "two"]]}}
+    pattern = pattern_from(reference, [8, 8, 24, 16], [[8, 0], [16, 8]])
+    patterns = [(Entity.DIALOGUE_BOX, 24, 16, pattern, "reference")]
+    target = {"visibilidad_laboratorio": {"celdas": [[40, 16, "one"], [48, 24, "two"], [8, 16, "one"]]}}
+    assert proposals(target, patterns) == [
+        {"entity": Entity.DIALOGUE_BOX, "box": [32, 16, 24, 16], "referencias": ["reference"]},
+    ]

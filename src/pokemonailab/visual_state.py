@@ -108,6 +108,10 @@ class VisualStateReader:
             opponent = battle_opponent(frame, health)
             if opponent:
                 detections.append(Detection(Entity.BATTLE_POKEMON, opponent, 0.85))
+            status = Box(120, 64, 24, 8)
+            if (self.ocr and Box(95, 74, 50, 4) in health
+                    and self.ocr.read(frame, status, max_errors=0) == "ENV"):
+                detections.append(Detection(Entity.STATUS_CONDITION, status, 0.95))
         detections.extend(
             Detection(Entity.DIALOGUE_BOX, window.box, 0.95)
             for window in overlays if window.kind is Overlay.DIALOGUE
