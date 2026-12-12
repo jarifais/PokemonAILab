@@ -13,6 +13,7 @@ from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import _signature
 from pokemonailab.visual_entities import luma
+from pokemonailab.visual_terrain import visible_scroll
 
 from explore_vision import SPANISH_RED
 
@@ -20,25 +21,6 @@ from explore_vision import SPANISH_RED
 MOVES = (Button.UP, Button.RIGHT, Button.LEFT, Button.DOWN, Button.A, Button.B)
 OPPOSITE = {Button.UP: Button.DOWN, Button.DOWN: Button.UP,
             Button.LEFT: Button.RIGHT, Button.RIGHT: Button.LEFT}
-
-
-def visible_scroll(before, after, button):
-    a, b = luma(before), luma(after)
-    if button in (Button.LEFT, Button.RIGHT):
-        a, b = a.T, b.T
-    elif button not in (Button.UP, Button.DOWN):
-        return 0
-    if button in (Button.DOWN, Button.RIGHT):
-        a, b = b, a
-    # La cámara se desplaza en sentido contrario al fondo visible. Se exige que
-    # alinear las dos imágenes explique el cambio mejor que dejarlas sin alinear.
-    unchanged = (a[16:-16, 8:-8] == b[16:-16, 8:-8]).mean()
-    options = [
-        ((a[16:-16, 8:-8] == b[16+shift:len(b)-16+shift, 8:-8]).mean(), shift)
-        for shift in (8, 16)
-    ]
-    agreement, shift = max(options)
-    return shift if agreement >= 0.75 and agreement - unchanged >= 0.08 else 0
 
 
 def explore(emulator, output, budget, direction=Button.UP):

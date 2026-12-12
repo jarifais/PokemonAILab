@@ -8,6 +8,7 @@ from .emulators import Button, ScreenFrame
 from .perception import Observation, Scene
 from .visual_entities import Box, Detection, Entity, EntityRecognizer, SpanishGlyphReader, STATUS_CODES
 from .visual_fields import locate_fields
+from .visual_terrain import TerrainObservation, TileTerrainRecognizer
 from .visual_windows import WindowGeometry, battle_health_bars, battle_opponent
 
 
@@ -56,6 +57,7 @@ class VisualState:
     actions: tuple[Button, ...]
     temporal: bool
     located_text: tuple[TextObservation, ...] = ()
+    terrain: tuple[TerrainObservation, ...] = ()
 
 
 class SceneModel(Protocol):
@@ -66,13 +68,14 @@ class VisualStateReader:
     def __init__(
         self, model: SceneModel, windows: WindowGeometry, *,
         entities: EntityRecognizer | None = None, ocr: SpanishGlyphReader | None = None,
-        temporal: bool = False,
+        temporal: bool = False, terrain: TileTerrainRecognizer | None = None,
     ):
         self.model = model
         self.windows = windows
         self.entities = entities
         self.ocr = ocr
         self.temporal = temporal
+        self.terrain = terrain
 
     def observe(self, frame: ScreenFrame, *, numeric: tuple[NumericRegion, ...] | None = None) -> VisualState:
         scene = self.model.observe(frame)
@@ -165,5 +168,10 @@ class VisualStateReader:
                           Box(value.box.x - 8, value.box.y, 8 * (1 + len(str(value.value))), 8), 0.9)
                 for value in values if value.name == "nivel" and value.value is not None
             )
+        terrain = ()
+        if self.terrain and scene.scene in (Scene.MAP, Scene.DIALOGUE):
+            foreground = [hit.box for hit in detections if hit.entity in (Entity.PLAYER, Entity.NPC, Entity.ITEM)]
+            terrain = self.terrain.observe(frame, occluded=[*boxes, *foreground])
+            detections.extend(self.terrain.entities(terrain))
         return VisualState(scene, tuple(detections), tuple(overlays), text, values, actions, self.temporal,
-                           located_text)
+                           located_text, terrain)

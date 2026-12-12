@@ -17,6 +17,7 @@ from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import SPLITS, read_corpus
 from pokemonailab.visual_entities import Box, Entity, EntityRecognizer, SpanishGlyphReader, entity_metrics, text_metrics
 from pokemonailab.visual_state import VisualStateReader
+from pokemonailab.visual_terrain import ENTITY_BY_TERRAIN, Terrain, TileTerrainRecognizer
 from pokemonailab.visual_sequence import ordered_events, read_context
 from pokemonailab.visual_windows import BattleIntroPattern, StructuralSceneRecognizer, TemporalSceneRecognizer, WindowGeometry
 
@@ -52,6 +53,23 @@ def coverage_matrix(corpus, config):
     test = [row for row in corpus if row.split == "prueba"]
     scenes = {scene: {"frames": 0, "reviewed": 0, "locations": set()} for scene in Scene}
     entities = {entity: {"positive": 0, "negative": 0, "sequences": set()} for entity in Entity}
+    structural = {
+        Entity.DIALOGUE_BOX, Entity.MENU_OPTION, Entity.BATTLE_ELEMENT, Entity.BATTLE_POKEMON,
+        Entity.HEALTH_BAR, Entity.LEVEL_INDICATOR, Entity.STATUS_CONDITION,
+    }
+    for label in structural:
+        entities[label]["detectors"] = ["estructura"]
+    for spec in config.get("templates", []):
+        types = entities[Entity(spec["entity"])].setdefault("detectors", [])
+        method = "mascara" if "mask" in spec else "plantilla"
+        if method not in types:
+            types.append(method)
+    for spec in config.get("terrain", []):
+        label = ENTITY_BY_TERRAIN.get(Terrain(spec["appearance"]))
+        if label is not None:
+            types = entities[label].setdefault("detectors", [])
+            if "tiles" not in types:
+                types.append("tiles")
     ocr = {field: {"samples": 0, "sequences": set()} for field in sorted(NUMERIC_FIELDS | TEXT_FIELDS)}
     seen_ocr = set()
     for row in test:
@@ -86,6 +104,8 @@ def coverage_matrix(corpus, config):
     for scene in scenes.values():
         scene["locations"] = sorted(scene["locations"])
     for entity in entities.values():
+        entity.setdefault("detectors", [])
+        entity.update(precision=None, recall=None, passed=None)
         entity["sequences"] = len(entity["sequences"])
         entity["missing_positives"] = max(0, 20 - entity["positive"])
         entity["missing_sequences"] = max(0, 2 - entity["sequences"])
@@ -117,7 +137,9 @@ def build_reader(config, training):
     ocr = SpanishGlyphReader(
         (row["character"], frame(row), box(row)) for row in config.get("glyphs", [])
     )
-    return VisualStateReader(model, geometry, entities=labels, ocr=ocr, temporal=True)
+    terrain = config.get("terrain", [])
+    tiles = TileTerrainRecognizer((row["appearance"], frame(row), box(row)) for row in terrain) if terrain else None
+    return VisualStateReader(model, geometry, entities=labels, ocr=ocr, temporal=True, terrain=tiles)
 
 
 def localized_value(readings, item, default):
@@ -284,6 +306,10 @@ def main():
         if args.frozen:
             report["freeze_sha256"] = verify_freeze(args.frozen, args.corpus, args.config, corpus, context)
         report.update(evaluate(corpus, config, context))
+        for label, metrics in report["entities"].items():
+            report["coverage"]["entities"][label].update(
+                precision=metrics["precision"], recall=metrics["recall"], passed=metrics["passed"],
+            )
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         report["evaluation_error"] = str(error)
     try:
