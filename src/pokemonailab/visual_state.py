@@ -7,7 +7,8 @@ from typing import Protocol
 from .emulators import Button, ScreenFrame
 from .perception import Observation, Scene
 from .visual_entities import Box, Detection, Entity, EntityRecognizer, SpanishGlyphReader
-from .visual_windows import WindowGeometry, battle_health_bars
+from .visual_fields import locate_fields
+from .visual_windows import WindowGeometry, battle_health_bars, battle_opponent
 
 
 class Overlay(StrEnum):
@@ -39,6 +40,13 @@ class NumericObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class TextObservation:
+    name: str
+    box: Box
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
 class VisualState:
     scene: Observation
     entities: tuple[Detection, ...]
@@ -47,6 +55,7 @@ class VisualState:
     numeric: tuple[NumericObservation, ...]
     actions: tuple[Button, ...]
     temporal: bool
+    located_text: tuple[TextObservation, ...] = ()
 
 
 class SceneModel(Protocol):
@@ -65,7 +74,7 @@ class VisualStateReader:
         self.ocr = ocr
         self.temporal = temporal
 
-    def observe(self, frame: ScreenFrame, *, numeric: tuple[NumericRegion, ...] = ()) -> VisualState:
+    def observe(self, frame: ScreenFrame, *, numeric: tuple[NumericRegion, ...] | None = None) -> VisualState:
         scene = self.model.observe(frame)
         battle = scene.scene is Scene.BATTLE
         dialogue = Box(0, 96, 160, 48)
@@ -91,18 +100,38 @@ class VisualStateReader:
             overlays.append(Window(kind, box))
         detections = self.entities.observe(frame) if self.entities else []
         if battle:
-            detections.extend(Detection(Entity.HEALTH_BAR, box, 0.95) for box in battle_health_bars(frame))
+            health = battle_health_bars(frame)
+            detections.extend(Detection(Entity.HEALTH_BAR, box, 0.95) for box in health)
+            opponent = battle_opponent(frame, health)
+            if opponent:
+                detections.append(Detection(Entity.BATTLE_POKEMON, opponent, 0.85))
         detections.extend(
             Detection(Entity.DIALOGUE_BOX, window.box, 0.95)
             for window in overlays if window.kind is Overlay.DIALOGUE
         )
+        has_dialogue = dialogue in boxes and not actions
         text = ()
-        if self.ocr and dialogue in boxes and not actions:
+        located_text = ()
+        auto_regions = ()
+        if self.ocr:
+            regions, readings = locate_fields(
+                frame, scene.scene, self.ocr, dialogue=has_dialogue, moves=has_move_panel, windows=boxes,
+            )
+            auto_regions = tuple(NumericRegion(name, box, 0, maximum) for name, box, maximum in regions)
+            located_text = tuple(TextObservation(*reading) for reading in readings)
+        if self.ocr and has_dialogue:
             text = tuple(self.ocr.read(frame, Box(8, y, 144, 8)) for y in (112, 128))
         values = tuple(
             NumericObservation(field.name, field.box, self.ocr.read_integer(
                 frame, field.box, minimum=field.minimum, maximum=field.maximum,
             ) if self.ocr else None)
-            for field in numeric
+            for field in (auto_regions if numeric is None else numeric)
         )
-        return VisualState(scene, tuple(detections), tuple(overlays), text, values, actions, self.temporal)
+        if numeric is None:
+            detections.extend(
+                Detection(Entity.LEVEL_INDICATOR,
+                          Box(value.box.x - 8, value.box.y, 8 * (1 + len(str(value.value))), 8), 0.9)
+                for value in values if value.name == "nivel" and value.value is not None
+            )
+        return VisualState(scene, tuple(detections), tuple(overlays), text, values, actions, self.temporal,
+                           located_text)

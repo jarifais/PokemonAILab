@@ -6,6 +6,8 @@ import json
 import tempfile
 from pathlib import Path
 
+import numpy as np
+
 from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, PyBoyEmulator
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
@@ -38,6 +40,36 @@ def visible_oam(emulator):
     return result
 
 
+def npc_interaction_box(before, before_tiles, after, after_tiles):
+    """Propone el sprite que cambia al abrir un diálogo en una repetición verificada."""
+    first = np.frombuffer(before.rgb, dtype=np.uint8).reshape(144, 160, 3)
+    last = np.frombuffer(after.rgb, dtype=np.uint8).reshape(144, 160, 3)
+    changed = np.any(first != last, axis=2)
+    ys, xs = np.nonzero(changed[:96])
+    if len(xs) < 8 or not changed[96:].any():
+        return None
+
+    def groups(tiles):
+        boxes = set()
+        indexed = {tile["slot"]: tile["box"] for tile in tiles}
+        for start in range(4, 40, 4):
+            cluster = [indexed.get(slot) for slot in range(start, start + 4)]
+            if not all(cluster) or any(row[2:] != [8, 8] for row in cluster):
+                continue
+            x = min(row[0] for row in cluster)
+            y = min(row[1] for row in cluster)
+            if {(row[0], row[1]) for row in cluster} == {
+                (x, y), (x + 8, y), (x, y + 8), (x + 8, y + 8),
+            }:
+                boxes.add((start, x, y))
+        return boxes
+
+    candidates = [(x, y, 16, 16) for _, x, y in groups(before_tiles) & groups(after_tiles)
+                  if y + 16 <= 96 and x <= xs.min() <= xs.max() < x + 16
+                  and y <= ys.min() <= ys.max() < y + 16]
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha256")
@@ -60,9 +92,15 @@ def main():
         hold = row.get("pulsacion", 8)
         if type(advance) is not int or type(hold) is not int or not 1 <= advance <= 3600 or not 1 <= hold <= 120:
             parser.error("Paso con duración fuera de los límites.")
-        actions.append((button, advance, hold, row.get("captura", False) is True, row.get("sha256")))
+        capture = row.get("captura", False) is True
+        expected = row.get("sha256")
+        npc_before = row.get("npc_antes_sha256")
+        if npc_before is not None and (not args.reference_oam or button is not Button.A or not capture
+                                      or not expected or not isinstance(npc_before, str)):
+            parser.error("npc_antes_sha256 requiere OAM, pulsación A, captura y huella posterior.")
+        actions.append((button, advance, hold, capture, expected, npc_before))
     duration = sum(advance + (hold + 1 if button is not None else 0)
-                   for button, advance, hold, _, _ in actions)
+                   for button, advance, hold, _, _, _ in actions)
     if args.max_frames is not None and not 1 <= duration <= args.max_frames:
         parser.error(f"El plan necesita {duration} fotogramas y excede el presupuesto indicado.")
 
@@ -92,16 +130,29 @@ def main():
         }
         (output / "session.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
         with (output / "captures.jsonl").open("x", encoding="utf-8") as manifest:
-            def save(frame, *, context_only=False):
+            previous_capture = None
+
+            def save(frame, *, context_only=False, npc_before=None):
+                nonlocal previous_capture
                 name = f"{frame.frame_number}.rgb"
                 (output / name).write_bytes(frame.rgb)
                 metadata = {"archivo": name, "fotograma": frame.frame_number, "sesion": output.name,
                             "sha256": frame.sha256, "context_only": context_only}
                 if args.reference_oam and not context_only:
-                    metadata["referencia_oam"] = visible_oam(emulator)
+                    tiles = visible_oam(emulator)
+                    metadata["referencia_oam"] = tiles
+                    if npc_before is not None:
+                        if previous_capture is None or previous_capture[0].sha256 != npc_before:
+                            raise ValueError("La captura anterior no coincide con la referencia NPC.")
+                        box = npc_interaction_box(*previous_capture, frame, tiles)
+                        if box is None:
+                            raise ValueError("El cambio visual no se aísla en un único sprite NPC.")
+                        metadata["propuesta_npc"] = {"box": box, "antes_sha256": npc_before,
+                                                     "requiere_revision": True}
+                    previous_capture = (frame, tiles)
                 manifest.write(json.dumps(metadata) + "\n")
 
-            for button, advance, hold, capture, expected in actions:
+            for button, advance, hold, capture, expected, npc_before in actions:
                 if button is not None:
                     emulator.press(button, hold)
                 if capture and args.context_step:
@@ -112,7 +163,7 @@ def main():
                 if expected is not None and frame.sha256 != expected:
                     raise ValueError(f"El plan divergió en el fotograma {frame.frame_number}.")
                 if capture:
-                    save(frame)
+                    save(frame, npc_before=npc_before)
     print(output)
 
 

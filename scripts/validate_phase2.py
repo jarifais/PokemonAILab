@@ -16,12 +16,13 @@ from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import SPLITS, read_corpus
 from pokemonailab.visual_entities import Box, Entity, EntityRecognizer, SpanishGlyphReader, entity_metrics, text_metrics
-from pokemonailab.visual_state import NumericRegion, VisualStateReader
+from pokemonailab.visual_state import VisualStateReader
 from pokemonailab.visual_sequence import ordered_events, read_context
 from pokemonailab.visual_windows import BattleIntroPattern, StructuralSceneRecognizer, TemporalSceneRecognizer, WindowGeometry
 
 from benchmark_vision import scene_acceptance
 from explore_vision import SPANISH_RED
+from phase2_freeze import build_freeze, verify_freeze
 
 
 NUMERIC_FIELDS = set("ps_actual ps_maximo nivel ataque defensa velocidad especial experiencia pp dinero cantidad".split())
@@ -119,6 +120,16 @@ def build_reader(config, training):
     return VisualStateReader(model, geometry, entities=labels, ocr=ocr, temporal=True)
 
 
+def localized_value(readings, item, default):
+    target = Box(*item["box"])
+    overlaps = [(candidate.box.iou(target), candidate) for candidate in readings
+                if candidate.name == item["field"]]
+    best = max(overlaps, key=lambda match: match[0], default=None)
+    if best is None or best[0] < .5 or sum(score == best[0] for score, _ in overlaps) != 1:
+        return default
+    return best[1].value
+
+
 def evaluate(corpus, config, context=None):
     training = {row.frame.sha256: row.frame for row in corpus if row.split == "entrenamiento"}
     reader = build_reader(config, training)
@@ -155,12 +166,9 @@ def evaluate(corpus, config, context=None):
                         else "without_context"] += 1
         spec = annotations.get(row.frame.sha256, {}) if row.reviewed else {}
         numeric_specs = tuple(unseen_ocr(row, spec, "numeric", seen_ocr))
-        regions = tuple(
-            NumericRegion(item["field"], Box(*item["box"]), item["min"], item["max"])
-            for item in numeric_specs
-        )
         start = time.perf_counter_ns()
-        state = reader.observe(row.frame, numeric=regions)
+        state = reader.observe(row.frame)
+        latency.append((time.perf_counter_ns() - start) / 1e6)
         matrix[row.scene][state.scene.scene] += 1
         scope = entity_scope(spec)
         if scope:
@@ -174,18 +182,17 @@ def evaluate(corpus, config, context=None):
                         positives[label].add(key)
                 else:
                     negatives[label] += 1
-        for item, value in zip(numeric_specs, state.numeric, strict=True):
-            pair = (value.value, item["expected"])
+        for item in numeric_specs:
+            pair = (localized_value(state.numeric, item, None), item["expected"])
             numeric.append(pair)
             numeric_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
         for item in unseen_ocr(row, spec, "text", seen_ocr):
-            actual = reader.ocr.read(row.frame, Box(*item["box"]))
+            actual = localized_value(state.located_text, item, "")
             pair = (actual, item["expected"])
             text.append(pair)
             text_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
-        latency.append((time.perf_counter_ns() - start) / 1e6)
     recall = {label: row[label]/sum(row.values()) if sum(row.values()) else None for label, row in matrix.items()}
     accuracy = sum(row[label] for label, row in matrix.items()) / len(test)
     thresholds = scene_acceptance(len(corpus), {"candidate": {"accuracy": accuracy, "recall": recall}})
@@ -241,7 +248,16 @@ def main():
     parser.add_argument("corpus", type=Path)
     parser.add_argument("config", type=Path)
     parser.add_argument("--coverage-only", action="store_true", help="Cuenta evidencias revisadas sin inferencia.")
+    freeze = parser.add_mutually_exclusive_group()
+    freeze.add_argument("--freeze", type=Path, help="Crea una huella privada sin ejecutar la evaluación.")
+    freeze.add_argument("--frozen", type=Path, help="Verifica la huella y el historial antes de evaluar.")
+    parser.add_argument("--previous", action="append", type=Path, default=[],
+                        help="Corpus ya consultado. Repetir al congelar para declarar todo el historial.")
     args = parser.parse_args()
+    if args.previous and not args.freeze:
+        parser.error("--previous requiere --freeze.")
+    if args.coverage_only and (args.freeze or args.frozen):
+        parser.error("--coverage-only no admite congelación.")
     storage = LocalStorage()
     output = Path(tempfile.mkdtemp(prefix="phase2-", dir=storage.directory("vision"))) / "report.json"
     report = {"passed": False}
@@ -257,6 +273,16 @@ def main():
             print(output)
             return 0
         context = read_context(args.corpus.resolve(), [row for row in corpus if row.split == "prueba"])
+        if args.freeze:
+            destination = args.freeze.resolve()
+            LocalStorage(destination.parent)
+            frozen = build_freeze(args.corpus, args.config, corpus, context, args.previous)
+            with destination.open("x", encoding="utf-8") as file:
+                json.dump(frozen, file, ensure_ascii=False, indent=2)
+            print(destination)
+            return 0
+        if args.frozen:
+            report["freeze_sha256"] = verify_freeze(args.frozen, args.corpus, args.config, corpus, context)
         report.update(evaluate(corpus, config, context))
     except (ValueError, KeyError, TypeError, OSError) as error:
         report["evaluation_error"] = str(error)
@@ -272,7 +298,7 @@ def main():
     scene = report.get("scene", {})
     report["passed"] = bool(
         report.get("integrity") and report.get("corpus_size_met") and report.get("test_reviewed")
-        and report.get("definitive") and report.get("test_locations", 0) >= 2
+        and report.get("definitive") and report.get("freeze_sha256") and report.get("test_locations", 0) >= 2
         and scene.get("accuracy_met") and not scene["missing_scenes"] and not scene["below_recall"]
         and all(metric["passed"] for metric in report["entities"].values())
         and report["ocr"]["passed"] and report["human_isolation"] and report["regression"]["passed"]

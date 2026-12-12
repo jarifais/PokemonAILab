@@ -62,6 +62,21 @@ def battle_health_bars(frame: ScreenFrame) -> list[Box]:
     return result
 
 
+def battle_opponent(frame: ScreenFrame, health: list[Box]) -> Box | None:
+    """Localiza la silueta rival cuando el HUD está en su posición normal."""
+    if health != [Box(31, 18, 50, 4), Box(95, 74, 50, 4)]:
+        return None
+    region = Box(96, 0, 64, 56)
+    ys, xs = np.nonzero(region.crop(luma(frame) < 128))
+    if len(xs) < 50:
+        return None
+    x, y = int(xs.min()), int(ys.min())
+    width, height = int(xs.max()) - x + 1, int(ys.max()) - y + 1
+    if width < 16 or height < 16:
+        return None
+    return Box(region.x + x, region.y + y, width, height)
+
+
 class StructuralSceneRecognizer:
     """Clasifica estructuras visibles y se abstiene cuando no son concluyentes."""
 
