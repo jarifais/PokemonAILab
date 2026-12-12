@@ -51,6 +51,18 @@ def test_health_bar_shape_is_independent_of_fill():
     assert battle_health_bars(frame(np.zeros((144, 160), dtype=np.uint8))) == []
 
 
+def test_extended_hud_search_requires_two_exact_bars_with_common_offset():
+    pixels = np.full((144, 160), 255, dtype=np.uint8)
+    for x, y in ((31, 25), (95, 81)):
+        pixels[y, x+1:x+49] = pixels[y+3, x+1:x+49] = 0
+        pixels[y+1:y+3, x] = pixels[y+1:y+3, x+49] = 0
+    expected = [Box(31, 25, 50, 4), Box(95, 81, 50, 4)]
+    assert battle_health_bars(frame(pixels), scan_shift=True) == expected
+    assert battle_health_bars(frame(pixels)) == []
+    pixels[81:85] = 255
+    assert battle_health_bars(frame(pixels), scan_shift=True) == []
+
+
 def test_temporal_fade_requires_a_contiguous_sequence():
     pixels = np.full((144, 160), 220, dtype=np.uint8)
     window(pixels, Box(0, 96, 160, 48))

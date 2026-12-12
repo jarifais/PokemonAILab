@@ -99,9 +99,12 @@ class VisualStateReader:
                 kind = Overlay.MOVE_SELECTION if has_move_panel else Overlay.BATTLE_COMMANDS
             overlays.append(Window(kind, box))
         detections = self.entities.observe(frame) if self.entities else []
-        if battle:
+        health = battle_health_bars(frame, scan_shift=True) if battle or scene.scene is Scene.MAP else []
+        if battle and len(health) < 2:
             health = battle_health_bars(frame)
+        if battle or len(health) == 2:
             detections.extend(Detection(Entity.HEALTH_BAR, box, 0.95) for box in health)
+        if battle:
             opponent = battle_opponent(frame, health)
             if opponent:
                 detections.append(Detection(Entity.BATTLE_POKEMON, opponent, 0.85))

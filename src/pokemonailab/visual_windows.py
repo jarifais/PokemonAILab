@@ -35,7 +35,7 @@ class WindowGeometry:
         return boxes
 
 
-def battle_health_bars(frame: ScreenFrame) -> list[Box]:
+def battle_health_bars(frame: ScreenFrame, *, scan_shift: bool = False) -> list[Box]:
     """Busca la geometría del HUD de combate de Pokémon Rojo en sus dos posiciones."""
     if (frame.width, frame.height) != (160, 144):
         return []
@@ -53,6 +53,13 @@ def battle_health_bars(frame: ScreenFrame) -> list[Box]:
     result = [Box(x, y, 50, 4) for x, y in anchors if visible(x, y, 1, 4)]
     if len(result) == 2:
         return result
+    if scan_shift:
+        # Los golpes desplazan ambos HUD sobre un eje, incluidos pasos no múltiplos de un tile.
+        shifts = [(offset, 0) for offset in range(-8, 9) if offset]
+        shifts.extend((0, offset) for offset in range(-8, 9) if offset)
+        pairs = [[Box(x + dx, y + dy, 50, 4) for x, y in anchors] for dx, dy in shifts
+                 if all(visible(x + dx, y + dy, 1, 4) for x, y in anchors)]
+        return pairs[0] if len(pairs) == 1 else result
     # Un golpe puede trasladar todo el HUD. Se acepta una posición alternativa
     # sólo si las dos barras comparten el desplazamiento.
     for dx, dy in ((0, 0), (0, 8), (0, -8), (8, 0), (-8, 0), (0, 4), (0, -4)):
