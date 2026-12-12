@@ -138,6 +138,28 @@ def measure(predict, samples):
     }
 
 
+def scene_acceptance(corpus_size, measurements):
+    """Evalúa los umbrales de escena. La independencia y las entidades se auditan aparte."""
+    required = (Scene.MAP, Scene.DIALOGUE, Scene.MENU, Scene.BATTLE, Scene.TRANSITION)
+    return {
+        "minimum_corpus_size": 500,
+        "minimum_accuracy": 0.95,
+        "minimum_recall_per_scene": 0.90,
+        "corpus_size_met": corpus_size >= 500,
+        "methods": {
+            name: {
+                "accuracy_met": result["accuracy"] >= 0.95,
+                "missing_scenes": [scene for scene in required if result["recall"][scene] is None],
+                "below_recall": [
+                    scene for scene in required
+                    if result["recall"][scene] is not None and result["recall"][scene] < 0.90
+                ],
+            }
+            for name, result in measurements.items()
+        },
+    }
+
+
 def torch_device(torch):
     result = {"torch": torch.__version__, "cuda_build": torch.version.cuda, "device": "cpu"}
     if torch.cuda.is_available():
@@ -210,13 +232,21 @@ def main():
     baseline = SceneRecognizer((s.scene, s.frame) for s in training)
     predict_patterns = pattern_model(training)
     predict_cnn = cnn_model(torch, device["device"], training, validation, output, args.epochs)
-    report = {
-        "hardware": device, "test_samples": len(test),
+    measurements = {
         "baseline": measure(lambda frame: baseline.observe(frame).scene, test),
         "patterns": measure(predict_patterns, test),
         "layout": measure(lambda frame: Scene.MAP if has_dense_terrain(frame) else predict_patterns(frame), test),
         "texture": measure(texture_model(training), test),
         "cnn": measure(predict_cnn, test),
+    }
+    report = {
+        "hardware": device,
+        "test_samples": len(test),
+        "split_sizes": {
+            split: sum(sample.split == split for sample in corpus) for split in SPLITS
+        },
+        **measurements,
+        "scene_acceptance": scene_acceptance(len(corpus), measurements),
     }
     report["process_peak_rss_bytes"] = peak_rss_bytes()
     if device["device"] == "cuda":

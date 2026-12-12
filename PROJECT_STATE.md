@@ -77,3 +77,9 @@ El benchmark entrenó la CNN con PyTorch 2.7.1+cu126 en la GTX 1060 y guardó pe
 La prueba piloto de entidades acertó 6/6 opciones de menú y 2/2 cuadros de diálogo, sin falsos positivos en esas tres imágenes. El OCR leyó cinco opciones, incluida «OPCIÓN», en un fotograma capturado en el exterior con un alfabeto calibrado sobre el mismo menú en el interior. El piloto mide transferencia del patrón entre ubicaciones. Faltan métricas con ejemplos reales por personaje, NPC, obstáculo, puerta, camino y elemento de combate.
 
 La fase 2 sigue abierta. Faltan el mínimo de 500 imágenes variadas, más pueblos, rutas, cuevas y edificios, un conjunto de prueba independiente con todas las categorías y entidades, y los umbrales de 95 % global y 90 % por categoría.
+
+### Verificación previa a la ampliación integral · 12 de diciembre de 2026
+
+Se volvió a cargar el corpus privado con validación de sesiones, ubicaciones y similitud entre particiones. La prueba contiene 15 mapas y 5 menús. Diálogo, combate y transición carecen de ejemplos de prueba. Los resultados archivados confirman que el punto de partida sigue siendo la fase 2. El benchmark ahora informa por separado el tamaño mínimo, la exactitud, las categorías ausentes y las sensibilidades inferiores al umbral. La verificación de independencia y las métricas por entidad siguen siendo necesarias para cerrar la fase.
+
+La ampliación integral de inteligencia centralizada y motores de investigación queda pendiente de la validación completa de la fase 2, según el orden de ejecución del encargo.
