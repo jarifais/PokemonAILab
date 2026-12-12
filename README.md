@@ -72,3 +72,7 @@ Para incorporar capturas, copia los RGB seleccionados a un corpus privado y crea
 ```
 
 En los dos últimos comandos, `$visionPython` apunta al intérprete con PyTorch. Para la GTX 1060 se verificó Python 3.12 con `torch==2.7.1` del índice oficial `https://download.pytorch.org/whl/cu126`. Los pesos y métricas se guardan en una nueva carpeta bajo el corpus. Las referencias de OCR y detección de entidades se construyen localmente a partir de recuadros etiquetados. [Decisión técnica](docs/adr/0004-percepcion-visual.md)
+
+`scripts/explore_vision.py` acepta un plan inicial privado y explora ramas reproducibles con `--seed`, `--branches` y `--steps`. Se limita a la ROM española verificada. Las acciones se eligen con la semilla. Las lecturas de laboratorio se guardan como referencia para las etiquetas y se omiten de la entrada de los modelos.
+
+`scripts/label_vision.py` acepta un fotograma RGB de calibración con un cuadro de diálogo completo y los directorios de las sesiones exploradas. Genera propuestas de escena sin aprobar en una carpeta privada. Revisa las etiquetas de prueba a partir del juego, conserva la procedencia y asigna cada sesión, ubicación y secuencia a una sola partición. Usa `--development` en el benchmark para medir diferencias entre modelos durante el desarrollo sin puntuar la prueba reservada.

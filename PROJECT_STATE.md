@@ -83,3 +83,21 @@ La fase 2 sigue abierta. Faltan el mínimo de 500 imágenes variadas, más puebl
 Se volvió a cargar el corpus privado con validación de sesiones, ubicaciones y similitud entre particiones. La prueba contiene 15 mapas y 5 menús. Diálogo, combate y transición carecen de ejemplos de prueba. Los resultados archivados confirman que el punto de partida sigue siendo la fase 2. El benchmark ahora informa por separado el tamaño mínimo, la exactitud, las categorías ausentes y las sensibilidades inferiores al umbral. La verificación de independencia y las métricas por entidad siguen siendo necesarias para cerrar la fase.
 
 La ampliación integral de inteligencia centralizada y motores de investigación queda pendiente de la validación completa de la fase 2, según el orden de ejecución del encargo.
+
+### Exploración automatizada y evaluación estructural
+
+Seis sesiones ramificadas a partir de acciones reproducibles exploraron Pueblo Paleta, Ruta 1, el laboratorio y las dos plantas de la casa. El capturador eligió botones a partir de semillas y usó sólo lecturas de referencia para etiquetado. Tras eliminar firmas cercanas entre sesiones quedaron 1 039 propuestas. Una revisión estratificada comprobó la utilidad de los recuadros y las barras de salud y detectó ambigüedades en entradas y salidas de combate. Se recopilaron **584 RGB únicos** en el corpus privado `corpus-review-oviy6s1s`: 370 de entrenamiento, 162 de validación y 52 de prueba. Los dos primeros conjuntos incluyen etiquetas automáticas auditadas por muestreo. Las 52 etiquetas de prueba de Ruta 1 se revisaron individualmente antes de medir. Hay combates salvajes en la prueba y un combate de entrenador en el entrenamiento. Todas las particiones son disjuntas por sesión, ubicación y secuencia.
+
+En validación de desarrollo, la CNN con ponderación de clases obtuvo 114/162, los patrones 60/162 y los histogramas de textura 24/162. Se entrenó con PyTorch 2.7.1+cu126 tras superar una prueba de convolución y retropropagación en la GTX 1060. La estructura de recuadros obtuvo 162/162 en esa validación. Las etiquetas automáticas de validación usan evidencia visual parecida, por lo que este resultado se interpretó como guía de selección. La prueba de Ruta 1 fue la medida independiente del método seleccionado antes de cambiarlo.
+
+| Escena en Ruta 1 | Correctos | Sensibilidad | F1 |
+| --- | ---: | ---: | ---: |
+| Mapa | 12/12 | 100 % | 0,73 |
+| Diálogo | 4/4 | 100 % | 0,73 |
+| Menú | 12/12 | 100 % | 1,00 |
+| Combate | 11/16 | 69 % | 0,79 |
+| Transición | 0/8 | 0 % | 0,00 |
+
+La exactitud fue 39/52 (75 %) y la latencia mediana 0,86 ms. Se identificaron dos fallos concretos. Los combates antes de la aparición del HUD se confundieron con diálogos o mapas. Las transiciones de barrido conservaron suficiente textura para parecer mapas. Se añadió detección temporal de barridos y fundidos y se eliminó la detección falsa de barras en pantallas negras. En un clip de desarrollo del laboratorio, la estructura corregida reconoció 21/40 fotogramas del barrido y la variante temporal 38/40. Falta medir la variante temporal en secuencias nuevas reservadas. La prueba de Ruta 1 queda archivada como prueba de la versión anterior a esa corrección.
+
+La prueba independiente de entidades de Ruta 1, anterior al ajuste de barras, detectó 18/24 barras de salud y 4/4 cuadros de diálogo, sin falsos positivos en las muestras anotadas. La cobertura de otras entidades y la evaluación independiente de OCR siguen incompletas. Se han añadido etiquetas de objetos, Pokémon en combate, barras, niveles, estados y elementos interactivos al detector por patrones. Todavía faltan referencias variadas y anotaciones verificadas para esas categorías. El conjunto de prueba cubre cinco escenas en una sola ruta. Se requiere ampliar la cobertura a otros pueblos, edificios y escenarios antes del cierre.

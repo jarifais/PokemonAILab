@@ -50,6 +50,7 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
     result = []
     sessions: dict[str, str] = {}
     locations: dict[str, str] = {}
+    sequences: dict[str, str] = {}
     signatures: list[tuple[str, str, int]] = []
     seen: set[str] = set()
     with (root / "manifest.jsonl").open(encoding="utf-8") as file:
@@ -68,6 +69,13 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
                     raise ValueError("Se requiere un archivo RGB local al manifiesto.")
                 if sessions.setdefault(session, split) != split or locations.setdefault(location, split) != split:
                     raise ValueError("Sesión o ubicación compartida entre particiones.")
+                sequence = row.get("secuencia")
+                if sequence is not None:
+                    if not isinstance(sequence, str) or not sequence.strip():
+                        raise ValueError("El identificador de secuencia debe ser texto.")
+                    sequence = sequence.strip().casefold()
+                    if sequences.setdefault(sequence, split) != split:
+                        raise ValueError("Secuencia compartida entre particiones.")
                 frame = ScreenFrame(number, 160, 144, path.read_bytes())
                 digest = frame.sha256
                 signature = _signature(frame)

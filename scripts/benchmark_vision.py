@@ -12,8 +12,9 @@ import numpy as np
 
 from pokemonailab.perception import Scene, SceneRecognizer
 from pokemonailab.visual_corpus import SPLITS, read_corpus
-from pokemonailab.visual_entities import luma
+from pokemonailab.visual_entities import Box, luma
 from pokemonailab.visual_layout import has_dense_terrain
+from pokemonailab.visual_windows import StructuralSceneRecognizer, WindowGeometry
 
 
 def describe(frame):
@@ -85,6 +86,7 @@ def cnn_model(torch, device, training, validation, output, epochs):
 
     x = encode([s.frame for s in training])
     y = targets(training)
+    class_weights = torch.bincount(y, minlength=len(labels)).float().rsqrt()
     known_validation = [s for s in validation if s.scene in labels]
     if not known_validation:
         raise ValueError("La validación necesita ejemplos de categorías entrenadas.")
@@ -95,7 +97,7 @@ def cnn_model(torch, device, training, validation, output, epochs):
         model.train()
         for indices in torch.randperm(len(x)).split(32):
             optimizer.zero_grad()
-            loss = nn.functional.cross_entropy(model(x[indices]), y[indices])
+            loss = nn.functional.cross_entropy(model(x[indices]), y[indices], weight=class_weights)
             loss.backward()
             optimizer.step()
         model.eval()
@@ -127,10 +129,21 @@ def measure(predict, samples):
         predicted = predict(sample.frame)
         times.append((time.perf_counter_ns() - start) / 1e6)
         matrix[sample.scene][predicted] += 1
+    precision = {}
+    recall = {}
+    f1 = {}
+    for label, row in matrix.items():
+        correct = row[label]
+        predicted = sum(other[label] for other in matrix.values())
+        support = sum(row.values())
+        precision[label] = correct / predicted if predicted else None
+        recall[label] = correct / support if support else None
+        f1[label] = 2 * correct / (support + predicted) if support + predicted else None
     return {
         "accuracy": sum(row[label] for label, row in matrix.items()) / len(samples),
-        "recall": {label: row[label] / sum(row.values()) if sum(row.values()) else None
-                   for label, row in matrix.items()},
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
         "confusion_matrix": matrix,
         "median_ms": statistics.median(times),
         "max_ms": max(times),
@@ -213,6 +226,9 @@ def main():
     parser.add_argument("corpus", nargs="?", type=Path)
     parser.add_argument("--probe", action="store_true")
     parser.add_argument("--epochs", type=int, default=20)
+    parser.add_argument("--development", action="store_true", help="Mide sólo la partición de validación.")
+    parser.add_argument("--window-reference", type=Path, help="Captura RGB de diálogo del entrenamiento.")
+    parser.add_argument("--method", choices=("all", "structure"), default="all")
     args = parser.parse_args()
     import torch
 
@@ -227,27 +243,46 @@ def main():
     training = [s for s in training if s.scene is not Scene.UNKNOWN]
     if not training or not validation or not test:
         parser.error("Se necesitan muestras en las tres particiones.")
+    evaluation = validation if args.development else test
     import tempfile
     output = Path(tempfile.mkdtemp(prefix="benchmark-", dir=args.corpus.resolve()))
     baseline = SceneRecognizer((s.scene, s.frame) for s in training)
     predict_patterns = pattern_model(training)
-    predict_cnn = cnn_model(torch, device["device"], training, validation, output, args.epochs)
-    measurements = {
-        "baseline": measure(lambda frame: baseline.observe(frame).scene, test),
-        "patterns": measure(predict_patterns, test),
-        "layout": measure(lambda frame: Scene.MAP if has_dense_terrain(frame) else predict_patterns(frame), test),
-        "texture": measure(texture_model(training), test),
-        "cnn": measure(predict_cnn, test),
-    }
+    measurements = {}
+    if args.method == "all":
+        predict_cnn = cnn_model(torch, device["device"], training, validation, output, args.epochs)
+        measurements.update({
+            "baseline": measure(lambda frame: baseline.observe(frame).scene, evaluation),
+            "patterns": measure(predict_patterns, evaluation),
+            "layout": measure(lambda frame: Scene.MAP if has_dense_terrain(frame) else predict_patterns(frame), evaluation),
+            "texture": measure(texture_model(training), evaluation),
+            "cnn": measure(predict_cnn, evaluation),
+        })
+    if args.method == "structure" and not args.window_reference:
+        parser.error("El método estructural necesita una referencia de diálogo de entrenamiento.")
+    if args.window_reference:
+        reference = args.window_reference.read_bytes()
+        calibration = next(
+            (s.frame for s in training
+             if s.scene is Scene.DIALOGUE and s.frame.rgb == reference),
+            None,
+        )
+        if calibration is None:
+            parser.error("La referencia de diálogo debe pertenecer a entrenamiento.")
+        structural = StructuralSceneRecognizer(WindowGeometry(calibration, Box(0, 96, 160, 48)))
+        measurements["structure"] = measure(lambda frame: structural.observe(frame).scene, evaluation)
     report = {
         "hardware": device,
-        "test_samples": len(test),
+        "evaluation_split": "validacion" if args.development else "prueba",
+        "evaluation_samples": len(evaluation),
         "split_sizes": {
             split: sum(sample.split == split for sample in corpus) for split in SPLITS
         },
         **measurements,
-        "scene_acceptance": scene_acceptance(len(corpus), measurements),
     }
+    if not args.development:
+        report["test_samples"] = len(test)
+        report["scene_acceptance"] = scene_acceptance(len(corpus), measurements)
     report["process_peak_rss_bytes"] = peak_rss_bytes()
     if device["device"] == "cuda":
         report["cuda_peak_bytes"] = torch.cuda.max_memory_allocated()

@@ -18,6 +18,12 @@ class Entity(StrEnum):
     DIALOGUE_BOX = "cuadro_dialogo"
     MENU_OPTION = "opcion_menu"
     BATTLE_ELEMENT = "elemento_combate"
+    ITEM = "objeto"
+    BATTLE_POKEMON = "pokemon_en_combate"
+    HEALTH_BAR = "barra_salud"
+    LEVEL_INDICATOR = "indicador_nivel"
+    STATUS_CONDITION = "estado_alterado"
+    INTERACTIVE = "elemento_interactivo"
 
 
 @dataclass(frozen=True, slots=True)
