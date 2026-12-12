@@ -11,6 +11,7 @@ import numpy as np
 from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, PyBoyEmulator
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
+from lab_visibility import verified_references
 
 
 def visible_oam(emulator):
@@ -79,6 +80,8 @@ def main():
     parser.add_argument("--max-frames", type=int, help="Presupuesto total de fotogramas del plan.")
     parser.add_argument("--context-step", type=int, help="Guarda contexto sin puntuar dentro de cada espera capturada.")
     parser.add_argument("--reference-oam", action="store_true", help="Anota cajas de tiles, sólo en laboratorio.")
+    parser.add_argument("--verify-visibility", action="store_true",
+                        help="Contrasta OAM y tilemap con el RGB, sólo en laboratorio.")
     args = parser.parse_args()
     storage = LocalStorage(args.data_dir)
     rom = locate_red(storage, args.sha256)
@@ -113,8 +116,10 @@ def main():
         checkpoint = Checkpoint.from_bytes(data)
         checkpoint_hash = hashlib.sha256(data).hexdigest()
     mode = EmulatorMode.HUMAN if checkpoint is None else EmulatorMode.LABORATORY
-    if args.reference_oam and mode is not EmulatorMode.LABORATORY:
-        parser.error("Las referencias OAM requieren un checkpoint de laboratorio.")
+    if (args.reference_oam or args.verify_visibility) and mode is not EmulatorMode.LABORATORY:
+        parser.error("Las referencias internas requieren un checkpoint de laboratorio.")
+    if args.verify_visibility and not args.reference_oam:
+        parser.error("--verify-visibility requiere --reference-oam.")
     if args.context_step is not None and not 1 <= args.context_step <= 32:
         parser.error("El intervalo de contexto debe estar entre 1 y 32 fotogramas.")
 
@@ -138,9 +143,13 @@ def main():
                 (output / name).write_bytes(frame.rgb)
                 metadata = {"archivo": name, "fotograma": frame.frame_number, "sesion": output.name,
                             "sha256": frame.sha256, "context_only": context_only}
+                if checkpoint_hash is not None:
+                    metadata["checkpoint_sha256"] = checkpoint_hash
                 if args.reference_oam and not context_only:
                     tiles = visible_oam(emulator)
                     metadata["referencia_oam"] = tiles
+                    if args.verify_visibility:
+                        metadata["visibilidad_laboratorio"] = verified_references(emulator, frame, tiles)
                     if npc_before is not None:
                         if previous_capture is None or previous_capture[0].sha256 != npc_before:
                             raise ValueError("La captura anterior no coincide con la referencia NPC.")

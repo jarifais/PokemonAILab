@@ -39,6 +39,7 @@ def build_freeze(root, config, rows, context, previous):
     test_sessions = {row.session for row in test}
     test_locations = {row.location for row in test}
     test_sequences = {row.sequence for row in test if row.sequence is not None}
+    test_checkpoints = {row.checkpoint_sha256 for row in test if row.checkpoint_sha256 is not None}
     test_frames = [row.frame for row in test]
     test_frames.extend(frame for sequence in context.values() for frame in sequence.values())
     signatures = {_signature(frame) for frame in test_frames}
@@ -56,8 +57,8 @@ def build_freeze(root, config, rows, context, previous):
         older = read_corpus(prior)
         older_context = read_context(prior, [row for row in older if row.split == "prueba"])
         if any(row.session in test_sessions or row.location in test_locations
-               or row.sequence in test_sequences for row in older):
-            raise ValueError("La prueba comparte sesión, ubicación o secuencia con el historial declarado.")
+               or row.sequence in test_sequences or row.checkpoint_sha256 in test_checkpoints for row in older):
+            raise ValueError("La prueba comparte sesión, ubicación, secuencia o checkpoint con el historial declarado.")
         older_frames = [row.frame for row in older]
         older_frames.extend(frame for sequence in older_context.values() for frame in sequence.values())
         if any(overlaps(frame) for frame in older_frames):
@@ -65,7 +66,8 @@ def build_freeze(root, config, rows, context, previous):
         history[str(prior)] = snapshot(prior, older, older_context)
     sources = [*sorted((ROOT / "src/pokemonailab").rglob("*.py")),
                ROOT / "scripts/validate_phase2.py", ROOT / "scripts/benchmark_vision.py",
-               ROOT / "scripts/record_vision.py", Path(__file__)]
+               ROOT / "scripts/record_vision.py", ROOT / "scripts/lab_visibility.py",
+               ROOT / "scripts/propose_lab_annotations.py", Path(__file__)]
     return {
         "version": 1,
         "config_sha256": digest(config),

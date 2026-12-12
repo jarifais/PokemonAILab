@@ -1,6 +1,7 @@
 """Corpus visual privado con particiones por sesión y ubicación."""
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +22,7 @@ class VisualSample:
     frame: ScreenFrame
     sequence: str | None = None
     reviewed: bool = False
+    checkpoint_sha256: str | None = None
 
 
 def _signature(frame: ScreenFrame) -> int:
@@ -53,6 +55,7 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
     sessions: dict[str, str] = {}
     locations: dict[str, str] = {}
     sequences: dict[str, str] = {}
+    checkpoints: dict[str, str] = {}
     signatures: list[tuple[str, str, int]] = []
     seen: set[str] = set()
     with (root / "manifest.jsonl").open(encoding="utf-8") as file:
@@ -78,6 +81,12 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
                     sequence = sequence.strip().casefold()
                     if sequences.setdefault(sequence, split) != split:
                         raise ValueError("Secuencia compartida entre particiones.")
+                checkpoint = row.get("checkpoint_sha256")
+                if checkpoint is not None:
+                    if not isinstance(checkpoint, str) or re.fullmatch(r"[a-f0-9]{64}", checkpoint) is None:
+                        raise ValueError("Huella del checkpoint inválida.")
+                    if checkpoints.setdefault(checkpoint, split) != split:
+                        raise ValueError("Checkpoint compartido entre particiones.")
                 frame = ScreenFrame(number, 160, 144, path.read_bytes())
                 digest = frame.sha256
                 signature = _signature(frame)
@@ -91,6 +100,7 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
                 result.append(VisualSample(
                     Scene(row["escena"]), split, session, location, frame, sequence,
                     row.get("origen_etiqueta") == "revision_visual",
+                    checkpoint,
                 ))
             except (KeyError, AttributeError, TypeError, OSError, ValueError) as error:
                 raise ValueError(f"Manifiesto, línea {line_number}: {error}") from error

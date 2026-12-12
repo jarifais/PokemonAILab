@@ -1,0 +1,103 @@
+"""Reproduce referencias visuales revisadas en lotes privados de laboratorio."""
+
+import argparse
+import json
+from pathlib import Path
+
+from pokemonailab.emulators import ScreenFrame
+from pokemonailab.storage import LocalStorage
+from pokemonailab.visual_entities import Entity
+from lab_visibility import REFERENCE_VERSION
+
+
+def load_session(directory):
+    directory = LocalStorage(directory).root
+    metadata = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+    if metadata["mode"] != "laboratorio" or not metadata["checkpoint_sha256"]:
+        raise ValueError("La sesión de referencia debe proceder del laboratorio.")
+    rows = {}
+    with (directory / "captures.jsonl").open(encoding="utf-8") as file:
+        for line in file:
+            row = json.loads(line)
+            evidence = row.get("visibilidad_laboratorio", {})
+            if row["context_only"] or not evidence.get("reconstruccion_rgb"):
+                continue
+            if evidence.get("version") != REFERENCE_VERSION:
+                raise ValueError("La captura usa un formato de visibilidad incompatible.")
+            path = directory / row["archivo"]
+            if path.resolve().parent != directory or path.is_symlink() or path.suffix != ".rgb":
+                raise ValueError("Captura fuera de la sesión privada.")
+            frame = ScreenFrame(row["fotograma"], 160, 144, path.read_bytes())
+            if frame.sha256 != row["sha256"]:
+                raise ValueError("La huella de la captura no coincide.")
+            row["checkpoint_sha256"] = metadata["checkpoint_sha256"]
+            rows[row["fotograma"]] = row
+    return rows
+
+
+def pattern_from(row, box):
+    x, y, width, height = box
+    if min(width, height) < 8 or any(value % 8 for value in box):
+        raise ValueError("La referencia debe contener celdas completas de 8 × 8.")
+    cells = {(cx, cy): digest for cx, cy, digest in row["visibilidad_laboratorio"]["celdas"]}
+    try:
+        return {(dx, dy): cells[x + dx, y + dy]
+                for dy in range(0, height, 8) for dx in range(0, width, 8)}
+    except KeyError as error:
+        raise ValueError("La referencia contiene celdas sin visibilidad comprobada.") from error
+
+
+def proposals(row, patterns):
+    evidence = row["visibilidad_laboratorio"]
+    cells = {(x, y): digest for x, y, digest in evidence["celdas"]}
+    result = {}
+    for entity, width, height, pattern, source in patterns:
+        for x, y in cells:
+            if all(cells.get((x + dx, y + dy)) == digest for (dx, dy), digest in pattern.items()):
+                result.setdefault((entity, x, y, width, height), set()).add(source)
+    if interaction := row.get("propuesta_npc"):
+        x, y, width, height = interaction["box"]
+        tiles = {(tile["box"][0], tile["box"][1]) for tile in evidence["sprites"] if tile["slot"] >= 4}
+        if {(x, y), (x + 8, y), (x, y + 8), (x + 8, y + 8)} <= tiles:
+            result.setdefault((Entity.NPC, x, y, width, height), set()).add(interaction["antes_sha256"])
+    return [{"entity": entity, "box": [x, y, width, height], "referencias": sorted(sources)}
+            for (entity, x, y, width, height), sources in sorted(result.items())]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("references", type=Path, help="Referencias privadas ya revisadas en desarrollo.")
+    parser.add_argument("output", type=Path)
+    parser.add_argument("sessions", type=Path, nargs="+")
+    args = parser.parse_args()
+    LocalStorage(args.references.resolve().parent)
+    LocalStorage(args.output.resolve().parent)
+    development = json.loads(args.references.read_text(encoding="utf-8-sig"))
+    patterns = []
+    sources = {}
+    for spec in development:
+        if spec.get("revisado") is not True:
+            raise ValueError("La referencia semántica requiere revisión.")
+        directory = Path(spec["directorio"]).resolve()
+        if directory not in sources:
+            sources[directory] = load_session(directory)
+        row = sources[directory][spec["fotograma"]]
+        if row["sha256"] != spec["sha256"]:
+            raise ValueError("La huella de la referencia visual ha cambiado.")
+        _, _, width, height = spec["box"]
+        patterns.append((Entity(spec["entity"]), width, height, pattern_from(row, spec["box"]), row["sha256"]))
+    with args.output.open("x", encoding="utf-8") as output:
+        for directory in args.sessions:
+            for row in load_session(directory).values():
+                candidates = proposals(row, patterns)
+                if candidates:
+                    output.write(json.dumps({
+                        "sesion": row["sesion"], "fotograma": row["fotograma"], "sha256": row["sha256"],
+                        "mapa": row["visibilidad_laboratorio"]["mapa"],
+                        "checkpoint_sha256": row["checkpoint_sha256"],
+                        "propuestas": candidates, "requiere_revision": True,
+                    }) + "\n")
+
+
+if __name__ == "__main__":
+    main()

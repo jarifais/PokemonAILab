@@ -30,7 +30,7 @@ def test_tracker_requires_consecutive_frames_and_resets_after_rewind():
     assert observe(Scene.MENU, 4) == Scene.UNKNOWN
 
 
-@pytest.mark.parametrize("collision", ["sesion", "ubicacion", "similar", "ninguna"])
+@pytest.mark.parametrize("collision", ["sesion", "ubicacion", "checkpoint", "similar", "ninguna"])
 def test_corpus_blocks_cross_split_leakage(tmp_path, collision):
     image = np.random.default_rng(42).integers(15, 235, (144, 160), dtype=np.uint8)
     other = image + 10 if collision == "similar" else np.flip(image, axis=1)
@@ -42,13 +42,15 @@ def test_corpus_blocks_cross_split_leakage(tmp_path, collision):
                   archivo="second.rgb")
     if collision in ("sesion", "ubicacion"):
         second[collision] = first[collision].lower()
+    if collision == "checkpoint":
+        first["checkpoint_sha256"] = second["checkpoint_sha256"] = "a" * 64
     (tmp_path / "manifest.jsonl").write_text(
         "\n".join(map(json.dumps, (first, second))), encoding="utf-8"
     )
     if collision == "ninguna":
         assert len(read_corpus(tmp_path)) == 2
     else:
-        with pytest.raises(ValueError, match="compartida|similar"):
+        with pytest.raises(ValueError, match="compartida|compartido|similar"):
             read_corpus(tmp_path)
 
 
