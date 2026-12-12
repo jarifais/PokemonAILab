@@ -2,6 +2,7 @@
 
 import argparse
 import copy
+import hashlib
 import json
 import statistics
 import sys
@@ -15,6 +16,7 @@ from pokemonailab.visual_corpus import SPLITS, read_corpus
 from pokemonailab.visual_entities import Box, luma
 from pokemonailab.visual_layout import has_dense_terrain
 from pokemonailab.visual_windows import StructuralSceneRecognizer, WindowGeometry
+from pokemonailab.storage import LocalStorage
 
 
 def describe(frame):
@@ -64,38 +66,83 @@ def texture_model(training):
     return predict
 
 
-def cnn_model(torch, device, training, validation, output, epochs):
+def _network(nn, classes):
+    return nn.Sequential(
+        nn.Conv2d(1, 8, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+        nn.Conv2d(8, 16, 3, padding=1), nn.ReLU(), nn.AdaptiveAvgPool2d((4, 5)),
+        nn.Flatten(), nn.Linear(320, classes),
+    )
+
+
+def _encode(torch, device, frames):
+    return torch.as_tensor(np.array([describe(frame)[0] for frame in frames])[:, None],
+                           dtype=torch.float32, device=device)
+
+
+def _cnn_predict(torch, device, model, labels):
+    @torch.no_grad()
+    def predict(frame):
+        scores = model(_encode(torch, device, [frame])).softmax(1)[0].tolist()
+        best_index = max(range(len(scores)), key=scores.__getitem__)
+        return labels[best_index] if scores[best_index] >= 0.55 else Scene.UNKNOWN
+
+    return predict
+
+
+def load_cnn(torch, device, path):
+    path = path.resolve(strict=True)
+    LocalStorage(path.parent)
+    payload = torch.load(path, map_location=device, weights_only=True)
+    labels = [Scene(name) for name in payload["labels"]]
+    model = _network(torch.nn, len(labels)).to(device)
+    model.load_state_dict(payload["weights"])
+    model.eval()
+    return _cnn_predict(torch, device, model, labels)
+
+
+def cnn_model(torch, device, training, validation, output, epochs, resume=None):
     nn = torch.nn
     labels = sorted({sample.scene for sample in training})
     torch.manual_seed(2026)
     if device == "cpu":
         torch.set_num_threads(2)
-    model = nn.Sequential(
-        nn.Conv2d(1, 8, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
-        nn.Conv2d(8, 16, 3, padding=1), nn.ReLU(), nn.AdaptiveAvgPool2d((4, 5)),
-        nn.Flatten(), nn.Linear(320, len(labels)),
-    ).to(device)
+    model = _network(nn, len(labels)).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=0.003)
-
-    def encode(frames):
-        return torch.as_tensor(np.array([describe(frame)[0] for frame in frames])[:, None],
-                               dtype=torch.float32, device=device)
 
     def targets(samples):
         return torch.tensor([labels.index(s.scene) for s in samples], device=device)
 
-    x = encode([s.frame for s in training])
+    x = _encode(torch, device, [s.frame for s in training])
     y = targets(training)
     class_weights = torch.bincount(y, minlength=len(labels)).float().rsqrt()
     known_validation = [s for s in validation if s.scene in labels]
     if not known_validation:
         raise ValueError("La validación necesita ejemplos de categorías entrenadas.")
-    vx = encode([s.frame for s in known_validation])
+    vx = _encode(torch, device, [s.frame for s in known_validation])
     vy = targets(known_validation)
+    digest = hashlib.sha256()
+    for split in (training, validation):
+        digest.update(b"|")
+        for sample in split:
+            digest.update(f"{sample.scene.value}:{sample.frame.sha256}\n".encode())
+    fingerprint = digest.hexdigest()
     best_loss = float("inf")
-    for epoch in range(epochs):
+    start_epoch = 0
+    labels_saved = [scene.value for scene in labels]
+    if resume is not None:
+        checkpoint = torch.load(resume, map_location=device, weights_only=True)
+        if checkpoint.get("schema") != 1 or checkpoint["fingerprint"] != fingerprint or checkpoint["labels"] != labels_saved:
+            raise ValueError("El checkpoint corresponde a otro corpus o arquitectura.")
+        start_epoch = checkpoint["epoch"]
+        if not 0 <= start_epoch < epochs:
+            raise ValueError("Las épocas solicitadas deben superar la época del checkpoint.")
+        model.load_state_dict(checkpoint["current"])
+        optimizer.load_state_dict(checkpoint["optimizer"])
+        best, best_loss, best_epoch = checkpoint["best"], checkpoint["loss"], checkpoint["best_epoch"]
+    for epoch in range(start_epoch, epochs):
         model.train()
-        for indices in torch.randperm(len(x)).split(32):
+        shuffle = torch.Generator(device="cpu").manual_seed(2026 + epoch)
+        for indices in torch.randperm(len(x), generator=shuffle).split(32):
             optimizer.zero_grad()
             loss = nn.functional.cross_entropy(model(x[indices]), y[indices], weight=class_weights)
             loss.backward()
@@ -107,17 +154,18 @@ def cnn_model(torch, device, training, validation, output, epochs):
             best_loss = val_loss
             best = copy.deepcopy(model.state_dict())
             best_epoch = epoch + 1
+        pending = output / "training.tmp"
+        torch.save({
+            "schema": 1, "fingerprint": fingerprint, "labels": labels_saved, "epoch": epoch + 1,
+            "current": model.state_dict(), "optimizer": optimizer.state_dict(),
+            "best": best, "loss": best_loss, "best_epoch": best_epoch,
+        }, pending)
+        pending.replace(output / "training.pt")
     model.load_state_dict(best)
     torch.save({"labels": [s.value for s in labels], "weights": best, "epoch": best_epoch},
                output / "cnn.pt")
 
-    @torch.no_grad()
-    def predict(frame):
-        scores = model(encode([frame])).softmax(1)[0].tolist()
-        best_index = max(range(len(scores)), key=scores.__getitem__)
-        return labels[best_index] if scores[best_index] >= 0.55 else Scene.UNKNOWN
-
-    return predict
+    return _cnn_predict(torch, device, model, labels)
 
 
 def measure(predict, samples):
@@ -229,6 +277,7 @@ def main():
     parser.add_argument("--development", action="store_true", help="Mide sólo la partición de validación.")
     parser.add_argument("--window-reference", type=Path, help="Captura RGB de diálogo del entrenamiento.")
     parser.add_argument("--method", choices=("all", "structure"), default="all")
+    parser.add_argument("--resume", type=Path, help="Checkpoint privado training.pt del mismo corpus.")
     args = parser.parse_args()
     import torch
 
@@ -250,7 +299,11 @@ def main():
     predict_patterns = pattern_model(training)
     measurements = {}
     if args.method == "all":
-        predict_cnn = cnn_model(torch, device["device"], training, validation, output, args.epochs)
+        resume = None
+        if args.resume is not None:
+            resume = args.resume.resolve(strict=True)
+            LocalStorage(resume.parent)
+        predict_cnn = cnn_model(torch, device["device"], training, validation, output, args.epochs, resume)
         measurements.update({
             "baseline": measure(lambda frame: baseline.observe(frame).scene, evaluation),
             "patterns": measure(predict_patterns, evaluation),

@@ -1,5 +1,12 @@
 # Cambios
 
+## En desarrollo
+
+- Exploración privada por novedad y ampliación del corpus visual con separación por sesión, ubicación y secuencia.
+- Seguimiento causal de combates, reconocimiento de siluetas y representación de recuadros superpuestos.
+- OCR numérico con abstención ante el menor desacuerdo de glifos y métricas de texto y campos.
+- Checkpoints reanudables de CNN con comprobación del corpus. La fase 2 sigue en validación.
+
 ## 0.1.0 · 2026-12-09
 
 - Diagnóstico local de CPU, GPU, RAM, almacenamiento y disponibilidad de aceleración.

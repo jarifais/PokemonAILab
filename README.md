@@ -76,3 +76,7 @@ En los dos últimos comandos, `$visionPython` apunta al intérprete con PyTorch.
 `scripts/explore_vision.py` acepta un plan inicial privado y explora ramas reproducibles con `--seed`, `--branches` y `--steps`. Se limita a la ROM española verificada. Las acciones se eligen con la semilla. Las lecturas de laboratorio se guardan como referencia para las etiquetas y se omiten de la entrada de los modelos.
 
 `scripts/label_vision.py` acepta un fotograma RGB de calibración con un cuadro de diálogo completo y los directorios de las sesiones exploradas. Genera propuestas de escena sin aprobar en una carpeta privada. Revisa las etiquetas de prueba a partir del juego, conserva la procedencia y asigna cada sesión, ubicación y secuencia a una sola partición. Usa `--development` en el benchmark para medir diferencias entre modelos durante el desarrollo sin puntuar la prueba reservada.
+
+El explorador admite `--navigation` para priorizar acciones aún no probadas en una vista. El benchmark puede reanudar la CNN con `--resume C:\ruta\training.pt --epochs 20`, usando el mismo corpus y un total de épocas superior al del checkpoint.
+
+`VisualStateReader` combina el modelo de escena con recuadros, entidades y OCR. Los campos numéricos exigen coincidencia exacta de cada glifo y devuelven un valor desconocido si hay ambigüedad o se incumple el rango. Para procesar vídeo, usa una instancia de `TemporalSceneRecognizer` por secuencia o llama a `reset()` entre sesiones. El reconocimiento temporal consulta únicamente el fotograma actual y observaciones anteriores.

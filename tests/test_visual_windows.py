@@ -4,7 +4,8 @@ from pokemonailab.emulators import ScreenFrame
 from pokemonailab.perception import Scene
 from pokemonailab.visual_entities import Box
 from pokemonailab.visual_windows import (
-    StructuralSceneRecognizer, TemporalSceneRecognizer, WindowGeometry, battle_health_bars,
+    BattleIntroPattern, StructuralSceneRecognizer, TemporalSceneRecognizer, WindowGeometry,
+    battle_health_bars,
 )
 
 
@@ -61,3 +62,13 @@ def test_temporal_fade_requires_a_contiguous_sequence():
     assert temporal.observe(second).scene is Scene.TRANSITION
     temporal.reset()
     assert temporal.observe(second).scene is Scene.MAP
+
+
+def test_battle_intro_matches_horizontal_motion_without_matching_white_background():
+    pixels = np.full((144, 160), 255, dtype=np.uint8)
+    pixels[44:49, 16:21] = 0
+    pattern = BattleIntroPattern(frame(pixels), Box(12, 40, 16, 16))
+    blank = np.full_like(pixels, 255)
+    assert not pattern.matches(blank)
+    blank[44:49, 40:45] = 0
+    assert pattern.matches(blank)

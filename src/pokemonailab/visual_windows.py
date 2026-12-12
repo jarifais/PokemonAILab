@@ -55,8 +55,9 @@ def battle_health_bars(frame: ScreenFrame) -> list[Box]:
 class StructuralSceneRecognizer:
     """Clasifica estructuras visibles y se abstiene cuando no son concluyentes."""
 
-    def __init__(self, windows: WindowGeometry):
+    def __init__(self, windows: WindowGeometry, battle_intro: "BattleIntroPattern | None" = None):
         self.windows = windows
+        self.battle_intro = battle_intro
 
     def observe(self, frame: ScreenFrame) -> Observation:
         scene, confidence = self._classify(frame)
@@ -72,6 +73,8 @@ class StructuralSceneRecognizer:
         white_hud = (pixels[:88] > 224).mean() > 0.72
         if len(bars) == 2 or (bars and white_hud and dialogue in boxes):
             return Scene.BATTLE, 0.95
+        if white_hud and dialogue in boxes and self.battle_intro and self.battle_intro.matches(pixels):
+            return Scene.BATTLE, 0.91
         if any(box != dialogue for box in boxes):
             return Scene.MENU, 0.9
         if dialogue in boxes:
@@ -81,6 +84,26 @@ class StructuralSceneRecognizer:
         if pixels.std() >= 26 and min((pixels < 224).mean(), (pixels > 24).mean()) >= 0.1:
             return Scene.MAP, 0.6
         return Scene.UNKNOWN, 0.0
+
+
+class BattleIntroPattern:
+    """Compara una silueta privada del entrenador en su banda vertical de entrada."""
+
+    def __init__(self, frame: ScreenFrame, region: Box):
+        self._y = region.y
+        self._pattern = region.crop(luma(frame)) < 128
+        if not self._pattern.any() or self._pattern.all():
+            raise ValueError("La silueta de calibración debe incluir figura y fondo.")
+
+    def matches(self, pixels: np.ndarray) -> bool:
+        height, width = self._pattern.shape
+        band = pixels[self._y:self._y+height] < 128
+        if band.shape[0] != height or band.shape[1] < width:
+            return False
+        windows = np.lib.stride_tricks.sliding_window_view(band, (height, width))[0]
+        misses = np.count_nonzero(self._pattern & ~windows, axis=(1, 2)) / self._pattern.sum()
+        extras = np.count_nonzero(~self._pattern & windows, axis=(1, 2)) / (~self._pattern).sum()
+        return bool(np.any((misses <= 0.12) & (extras <= 0.12)))
 
 
 class TemporalSceneRecognizer:
@@ -97,6 +120,8 @@ class TemporalSceneRecognizer:
         self._previous: ScreenFrame | None = None
         self._mask_direction = 0
         self._mask_steps = 0
+        self._last_battle: int | None = None
+        self._last_wipe: int | None = None
 
     def observe(self, frame: ScreenFrame) -> Observation:
         previous = self._previous
@@ -108,6 +133,8 @@ class TemporalSceneRecognizer:
         ):
             self._mask_direction = 0
             self._mask_steps = 0
+            self._last_battle = frame.frame_number if result.scene is Scene.BATTLE else None
+            self._last_wipe = None
             return result
         before = luma(previous).astype(np.int16)
         after = luma(frame).astype(np.int16)
@@ -120,11 +147,25 @@ class TemporalSceneRecognizer:
             self._mask_direction, self._mask_steps = direction, 1
         elif (delta != 0).any():
             self._mask_direction, self._mask_steps = 0, 0
-        if result.scene not in (Scene.MAP, Scene.UNKNOWN):
-            return result
         # Los barridos revelan o cubren la pantalla por bloques durante varios fotogramas.
         if self._mask_steps >= 2 and max((after == 0).mean(), (before == 0).mean()) >= 0.55:
-            return Observation(Scene.TRANSITION, 0.75, frame.frame_number, result.frame_sha256)
+            self._last_wipe = frame.frame_number
+            if result.scene in (Scene.MAP, Scene.UNKNOWN):
+                return Observation(Scene.TRANSITION, 0.75, frame.frame_number, result.frame_sha256)
+        if result.scene is Scene.BATTLE:
+            self._last_battle = frame.frame_number
+            return result
+        white_field = (after[:88] > 224).mean()
+        if result.scene in (Scene.DIALOGUE, Scene.UNKNOWN) and 0.75 < white_field < 0.995:
+            recent_hud = self._last_battle is not None and frame.frame_number - self._last_battle <= 180
+            after_wipe = (
+                self._last_wipe is not None and frame.frame_number - self._last_wipe <= 120
+                and result.scene is Scene.DIALOGUE
+            )
+            if recent_hud or after_wipe:
+                return Observation(Scene.BATTLE, 0.77, frame.frame_number, result.frame_sha256)
+        if result.scene not in (Scene.MAP, Scene.UNKNOWN):
+            return result
         # Un fundido conserva las posiciones y cambia el brillo en la misma dirección.
         changed = np.abs(delta) >= 30
         if changed.mean() >= 0.35 and max((delta >= 30).mean(), (delta <= -30).mean()) >= 0.92 * changed.mean():

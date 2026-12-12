@@ -97,7 +97,9 @@ class SpanishGlyphReader:
                 raise ValueError("Se requiere un carácter y una celda de 8 × 8.")
             self._glyphs.setdefault(character, []).append(box.crop(luma(frame)) < 128)
 
-    def read(self, frame: ScreenFrame, region: Box) -> str:
+    def read(self, frame: ScreenFrame, region: Box, *, max_errors: int = 2) -> str:
+        if type(max_errors) is not int or not 0 <= max_errors <= 64:
+            raise ValueError("Tolerancia de glifo no válida.")
         pixels = region.crop(luma(frame)) < 128
         if region.width % 8 or region.height % 8:
             raise ValueError("La región debe alinearse con celdas de 8 × 8.")
@@ -112,9 +114,48 @@ class SpanishGlyphReader:
                 )
                 distance, character = distances[0]
                 unique = len(distances) == 1 or distances[1][0] > distance
-                line += character if distance <= 2 and unique else "�"
+                line += character if distance <= max_errors and unique else "�"
             lines.append(line.rstrip())
         return "\n".join(lines)
+
+    def read_integer(self, frame: ScreenFrame, region: Box, *, minimum: int, maximum: int) -> int | None:
+        if region.height != 8 or minimum > maximum:
+            raise ValueError("Campo numérico de una línea o rango no válido.")
+        text = self.read(frame, region, max_errors=0).strip()
+        if not text or not text.isascii() or not text.isdecimal():
+            return None
+        value = int(text)
+        return value if minimum <= value <= maximum else None
+
+
+def _edit_distance(actual, expected) -> int:
+    row = list(range(len(expected) + 1))
+    for i, a in enumerate(actual, 1):
+        next_row = [i]
+        for j, b in enumerate(expected, 1):
+            next_row.append(min(row[j] + 1, next_row[-1] + 1, row[j-1] + (a != b)))
+        row = next_row
+    return row[-1]
+
+
+def text_metrics(samples: Iterable[tuple[str, str]], numeric: Iterable[tuple[int | None, int]]) -> dict:
+    pairs = list(samples)
+    fields = list(numeric)
+    characters = sum(len(expected) for _, expected in pairs)
+    words = sum(len(expected.split()) for _, expected in pairs)
+    return {
+        "character_error_rate": (
+            sum(_edit_distance(actual, expected) for actual, expected in pairs) / characters
+            if characters else None
+        ),
+        "word_error_rate": (
+            sum(_edit_distance(actual.split(), expected.split()) for actual, expected in pairs) / words
+            if words else None
+        ),
+        "numeric_accuracy": sum(actual == expected for actual, expected in fields) / len(fields) if fields else None,
+        "numeric_abstentions": sum(actual is None for actual, _ in fields),
+        "characters": characters, "words": words, "numeric_fields": len(fields),
+    }
 
 
 def entity_metrics(

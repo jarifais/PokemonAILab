@@ -4,6 +4,7 @@ import argparse
 import json
 import random
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 from pokemonailab.emulators import Button, EmulatorMode, PyBoyEmulator
@@ -17,22 +18,33 @@ DIRECTIONS = (Button.UP, Button.DOWN, Button.LEFT, Button.RIGHT)
 BUTTONS = (*DIRECTIONS, Button.A, Button.B, Button.START)
 
 
-def explore(emulator, output, *, seed, branches, steps, distance):
+def explore(emulator, output, *, seed, branches, steps, distance, navigation=False):
     """La selección de entradas depende de la semilla. La RAM sólo anota la captura."""
     rng = random.Random(seed)
     checkpoint = emulator.save_checkpoint()
     accepted = []
     seen = set()
+    visits = Counter()
     with (output / "captures.jsonl").open("x", encoding="utf-8") as manifest:
         for branch in range(branches):
             emulator.restore_checkpoint(checkpoint)
+            current = _signature(emulator.capture_screen()) if navigation else None
             for step in range(steps):
-                button = rng.choices(BUTTONS, weights=(5, 5, 5, 5, 5, 3, 1))[0]
+                if navigation and step % 9 != 8:
+                    # Prueba acciones poco exploradas en esta vista. La política no recibe RAM.
+                    candidates = (*DIRECTIONS, Button.B)
+                    least = min(visits[current, option] for option in candidates)
+                    choices = [option for option in candidates if visits[current, option] == least]
+                    button = rng.choices(choices, weights=[3 if option is Button.UP else 1 for option in choices])[0]
+                    visits[current, button] += 1
+                else:
+                    button = rng.choices(BUTTONS, weights=(5, 5, 5, 5, 5, 3, 1))[0]
                 hold = rng.choice((8, 16, 24)) if button in DIRECTIONS else 8
                 wait = rng.choice((9, 17, 33, 65))
                 emulator.press(button, hold)
                 frame = emulator.step(wait)
                 signature = _signature(frame)
+                current = signature
                 keep = frame.sha256 not in seen and all(
                     (signature ^ other).bit_count() > distance for other in accepted
                 )
@@ -64,6 +76,7 @@ def main():
     parser.add_argument("--branches", type=int, default=16)
     parser.add_argument("--steps", type=int, default=150)
     parser.add_argument("--distance", type=int, default=6)
+    parser.add_argument("--navigation", action="store_true", help="Prioriza acciones nuevas para cada vista.")
     args = parser.parse_args()
     if not 1 <= args.branches <= 128 or not 1 <= args.steps <= 2000 or not 0 <= args.distance <= 128:
         parser.error("Presupuesto de exploración o distancia inválidos.")
@@ -88,10 +101,10 @@ def main():
         (output / "session.json").write_text(json.dumps({
             "modo": "laboratorio", "rom_sha256": rom.sha256, "emulador": emulator.backend_version,
             "semilla": args.seed, "plan": plan, "ram": "referencia de etiqueta sin validar",
-            "distancia": args.distance,
+            "distancia": args.distance, "navigation": args.navigation,
         }, indent=2), encoding="utf-8")
         count = explore(emulator, output, seed=args.seed, branches=args.branches,
-                        steps=args.steps, distance=args.distance)
+                        steps=args.steps, distance=args.distance, navigation=args.navigation)
     print(json.dumps({"directorio": str(output), "candidatos": count}))
 
 
