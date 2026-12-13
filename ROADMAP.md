@@ -54,6 +54,10 @@ Las fases se validan en orden. Cada cierre adjunta pruebas unitarias, de integra
 - Evaluar transferencia de habilidades y conocimientos entre ediciones y generaciones, mantener la procedencia de cada hipótesis y repetir las pruebas completas de autonomía y recuperación.
 - Comparar transferencia y entrenamiento desde cero con el mismo presupuesto, semillas y conjunto de tareas. Medir éxito de objetivos, cobertura de estados, reproducciones verificadas, fotogramas y tiempo por objetivo, consumo de CPU/GPU, RAM máxima, almacenamiento y coste. Validar un recorrido completo con un objetivo en lenguaje natural, una reanudación y una investigación elegida por el agente.
 
+## Especificaciones complementarias
+
+Los requisitos detallados de [Gen I](docs/GEN1_REQUIREMENTS.md) y [las once ediciones](docs/OBJETIVOS_TRANSVERSALES.md) se integrarán en los hitos existentes, según la tabla de asignación del segundo documento. Incluyen colección genética independiente, Pokédex viviente, iniciales, entrenamiento, combate, contenido secundario y benchmark ciego de glitches ([issue #1](https://github.com/jarifais/PokemonAILab/issues/1)). No modifican la fase activa ni sus criterios de aceptación.
+
 ## Trazabilidad
 
 | Bloque del encargo | Implementación o diseño |
