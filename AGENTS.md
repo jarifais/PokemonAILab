@@ -19,3 +19,8 @@ Antes de trabajar en Pokémon Rojo, Azul o Amarillo, leer `docs/GEN1_REQUIREMENT
 - Mantener ROM originales inmutables, fuera de Git; no publicar ROM, guardados ni datos privados. Glitches y ACE solo en copias aisladas con recuperación; registrar procedencia y efectos secundarios. No escribir en cartucho físico ni promocionar experimentos a partida principal sin autorización.
 - Evidencia reproducible: hash ROM, versión emulador, checkpoint, acciones/frames, resultados y pruebas; etiquetar evidencia externa, hipótesis y verificación ES por separado. No afirmar experimentos no ejecutados.
 - Inspeccionar arquitectura y estado Git antes de editar. Conservar código/tests existentes, implementar incrementalmente y comunicar cambios, pruebas, fallos y pendientes. No realizar commits/push ni acciones destructivas sin ajustarse a autorización e instrucciones actuales.
+
+## Objetivos comunes de las once ediciones
+
+- Leer [docs/OBJETIVOS_TRANSVERSALES.md](docs/OBJETIVOS_TRANSVERSALES.md) para los requisitos multigeneracionales, iniciales antes de la primera medalla, Pokédex viviente, custodia, entrenamiento, transferencia y glitches. Aplicar sus requisitos según la fase activa, sin cambiar los criterios de aceptación previos.
+- Para los benchmarks ciegos, separar el proceso explorador del supervisor y evaluador; impedir acceso del explorador al catálogo, recetas, oráculos y documentación de referencia. Registrar la procedencia del conocimiento y distinguir reproducción guiada de descubrimiento autónomo.
