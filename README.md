@@ -4,6 +4,8 @@ Banco de experimentación local para desarrollar una IA que aprenda a jugar e in
 
 Consulta el [estado y el informe de validación](PROJECT_STATE.md), la [arquitectura](ARCHITECTURE.md) y la [hoja de ruta](ROADMAP.md).
 
+Especificaciones de objetivos futuros: [investigación de primera generación](docs/GEN1_README.md) y [objetivos transversales de las once ediciones](docs/OBJETIVOS_TRANSVERSALES.md), incluidos colección genética, estrategia y descubrimiento ciego de glitches. Son requisitos documentados, no funcionalidades ya implementadas.
+
 ## Instalación en Windows
 
 Ejecuta estos comandos desde el repositorio. Usa Python 3.12, 3.13 o 3.14. El entorno queda en el perfil local de Windows, fuera de la carpeta sincronizada.
