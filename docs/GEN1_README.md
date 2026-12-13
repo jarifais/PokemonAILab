@@ -24,7 +24,7 @@
 
 ## Estado y límites
 
-La documentación diferencia requisitos del propietario, evidencia bibliográfica/código de referencia e hipótesis. No se ha ejecutado ningún experimento con las ROM españolas, no se ha inspeccionado el estado actual del repositorio ni se ha modificado GitHub. Las referencias a `pret/pokered` corresponden al desensamblado de ediciones de referencia, no certifican automáticamente el comportamiento de cada ROM española. El paquete contiene un catálogo candidato, no una certificación de alcanzabilidad de todas las especies en cada edición.
+La documentación diferencia requisitos del propietario, evidencia bibliográfica/código de referencia e hipótesis. Durante la investigación original no se ejecutaron experimentos con las ROM españolas ni se inspeccionó el repositorio. La incorporación documental posterior sí comprobó el estado de GitHub y publicó el paquete en la rama documental; no validó las ROM ni modificó código. Las referencias a `pret/pokered` corresponden al desensamblado de ediciones de referencia, no certifican automáticamente el comportamiento de cada ROM española. El paquete contiene un catálogo candidato, no una certificación de alcanzabilidad de todas las especies en cada edición.
 
 ## Complemento transversal
 
