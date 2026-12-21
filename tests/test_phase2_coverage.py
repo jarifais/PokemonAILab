@@ -17,12 +17,12 @@ def audit(monkeypatch):
     return coverage_matrix
 
 
-@pytest.mark.parametrize("failure", [None, "manifest", "config"])
+@pytest.mark.parametrize("failure", [None, "manifest", "config", "context"])
 def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, monkeypatch, capsys, failure):
     import validate_phase2 as validator
 
     def unexpected(*args, **kwargs):
-        pytest.fail("El recuento debe limitarse al corpus y la configuración.")
+        pytest.fail("El recuento debe limitarse a la comprobación de archivos y etiquetas.")
 
     def read(_):
         if failure == "manifest":
@@ -32,6 +32,13 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
 
     config = tmp_path / "config.json"
     config.write_text("{" if failure == "config" else "{}", encoding="utf-8")
+    if failure == "context":
+        directory = tmp_path / "context"
+        directory.mkdir()
+        frame = ScreenFrame(0, 160, 144, bytes(160 * 144 * 3))
+        (directory / "0.rgb").write_bytes(frame.rgb)
+        line = json.dumps(dict(sesion="a", secuencia="s1", fotograma=0, archivo="0.rgb", sha256=frame.sha256))
+        (directory / "manifest.jsonl").write_text((line + "\n") * 2, encoding="utf-8")
     monkeypatch.setenv("POKEMONAILAB_HOME", str(tmp_path))
     monkeypatch.setattr(validator.sys, "argv", ["validate_phase2.py", str(tmp_path), str(config), "--coverage-only"])
     monkeypatch.setattr(validator, "read_corpus", read)
@@ -43,6 +50,8 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
     assert report["passed"] is False
     assert ("coverage" in report) == (failure is None)
     assert ("evaluation_error" in report) == (failure is not None)
+    if failure == "context":
+        assert "contexto duplicado" in report["evaluation_error"]
     assert "human_isolation" not in report and "regression" not in report
 
 

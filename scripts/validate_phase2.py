@@ -475,7 +475,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path)
     parser.add_argument("config", type=Path)
-    parser.add_argument("--coverage-only", action="store_true", help="Cuenta evidencias revisadas sin inferencia.")
+    parser.add_argument("--coverage-only", action="store_true",
+                        help="Comprueba los archivos y cuenta evidencias revisadas sin inferencia.")
     freeze = parser.add_mutually_exclusive_group()
     freeze.add_argument("--freeze", type=Path, help="Crea una huella privada sin ejecutar la evaluación.")
     freeze.add_argument("--frozen", type=Path, help="Verifica la huella y el historial antes de evaluar.")
@@ -501,10 +502,10 @@ def main():
         report["integrity"] = all(report["corpus"].values())
         config = json.loads(args.config.read_text(encoding="utf-8-sig"))
         report["definitive"] = config.get("definitive") is True
+        context = read_context(args.corpus.resolve(), [row for row in corpus if row.split == "prueba"])
         report["coverage"] = coverage_matrix(corpus, config)
         if args.coverage_only:
             return finish(0)
-        context = read_context(args.corpus.resolve(), [row for row in corpus if row.split == "prueba"])
         if args.freeze:
             destination = args.freeze.resolve()
             LocalStorage(destination.parent)
