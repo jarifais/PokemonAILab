@@ -112,8 +112,8 @@ def test_failed_freeze_stops_before_emulation_and_regressions(audit, tmp_path, m
     assert not freeze.exists()
 
 
-@pytest.mark.parametrize("permitted_address", [None, 0x8000, 0xFE00])
-def test_human_isolation_checks_vram_and_oam(audit, tmp_path, monkeypatch, permitted_address):
+@pytest.mark.parametrize("fault", [None, "vram", "oam", "button", "screen"])
+def test_human_isolation_checks_allowed_and_forbidden_operations(audit, tmp_path, monkeypatch, fault):
     import hashlib
     from types import SimpleNamespace
 
@@ -123,7 +123,8 @@ def test_human_isolation_checks_vram_and_oam(audit, tmp_path, monkeypatch, permi
     rom = write_synthetic_rom(tmp_path / "synthetic.gb")
     reference = SimpleNamespace(path=rom, sha256=hashlib.sha256(rom.read_bytes()).hexdigest())
     monkeypatch.setattr(validator, "locate_red", lambda *_: reference)
-    if permitted_address is not None:
+    if fault in ("vram", "oam"):
+        permitted_address = {"vram": 0x8000, "oam": 0xFE00}[fault]
         original_read = validator.PyBoyEmulator.read_memory
 
         def read(emulator, start, length):
@@ -132,8 +133,12 @@ def test_human_isolation_checks_vram_and_oam(audit, tmp_path, monkeypatch, permi
             return original_read(emulator, start, length)
 
         monkeypatch.setattr(validator.PyBoyEmulator, "read_memory", read)
+    if fault == "button":
+        monkeypatch.setattr(validator.PyBoyEmulator, "press", lambda emulator, *_: emulator.capture_screen())
+    if fault == "screen":
+        monkeypatch.setattr(validator.PyBoyEmulator, "step", lambda *_: ScreenFrame(1, 1, 1, bytes(3)))
 
-    assert validator.human_isolation(tmp_path) is (permitted_address is None)
+    assert validator.human_isolation(tmp_path) is (fault is None)
 
 
 def test_coverage_counts_only_reviewed_and_exhaustive_labels(audit):

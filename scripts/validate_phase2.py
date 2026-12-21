@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pokemonailab.emulators import EmulatorMode, ModeError, PyBoyEmulator
+from pokemonailab.emulators import Button, EmulatorMode, ModeError, PyBoyEmulator
 from pokemonailab.perception import Scene
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
@@ -611,7 +611,12 @@ def evaluate(corpus, config, context=None):
 def human_isolation(storage):
     rom = locate_red(storage, SPANISH_RED)
     with PyBoyEmulator(rom.path, mode=EmulatorMode.HUMAN, expected_rom_sha256=rom.sha256) as emulator:
-        emulator.step(1)
+        initial = emulator.step(1)
+        pressed = emulator.press(Button.B, 1)
+        if (initial.width, initial.height, initial.frame_number) != (160, 144, 1):
+            return False
+        if (pressed.width, pressed.height, pressed.frame_number) != (160, 144, 2):
+            return False
         for operation in (lambda: emulator.read_memory(0xD363, 1),
                           lambda: emulator.read_memory(0x8000, 1),
                           lambda: emulator.read_memory(0xFE00, 1),
