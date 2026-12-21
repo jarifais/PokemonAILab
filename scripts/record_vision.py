@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import numpy as np
 from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, PyBoyEmulator
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
+from pokemonailab.visual_entities import Box
 from lab_visibility import verified_references
 
 
@@ -71,6 +73,92 @@ def npc_interaction_box(before, before_tiles, after, after_tiles):
     return candidates[0] if len(candidates) == 1 else None
 
 
+def control_regions(step):
+    """Valida las referencias visuales opcionales de un paso con control A."""
+    if "regiones_antes" not in step:
+        return []
+    regions = step["regiones_antes"]
+    if step.get("control_a") is not True or not isinstance(regions, list) or not regions:
+        raise ValueError("regiones_antes requiere control_a y una lista no vacía.")
+    result = []
+    for region in regions:
+        box = region.get("caja") if isinstance(region, dict) else None
+        if not isinstance(box, list) or len(box) != 4 or any(type(n) is not int for n in box):
+            raise ValueError("Caja inválida en regiones_antes.")
+        digest = region.get("sha256")
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Huella inválida en regiones_antes.")
+        result.append((Box(*box), digest))
+    return result
+
+
+def region_sha256(frame, box):
+    pixels = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
+    return hashlib.sha256(box.crop(pixels).tobytes()).hexdigest()
+
+
+def control_reference(frame, box: Box, *, shift=(0, 0)):
+    """Proyecta un recorte revisado a su posición prevista antes de pulsar A."""
+    dx, dy = shift
+    if any(type(n) is not int for n in (dx, dy, box.x, box.y, box.width, box.height)):
+        raise ValueError("La caja y el desplazamiento requieren píxeles enteros.")
+    digest = region_sha256(frame, box)
+    x, y = box.x + dx, box.y + dy
+    if x < 0 or y < 0 or x + box.width > frame.width or y + box.height > frame.height:
+        raise ValueError("La región prevista queda fuera de la pantalla.")
+    return {"caja": [x, y, box.width, box.height], "sha256": digest}
+
+
+def control_mismatches(frame, expected_regions):
+    """Índices desde uno de las regiones que difieren de la referencia previa a A."""
+    return [index for index, (box, expected) in enumerate(expected_regions, start=1)
+            if region_sha256(frame, box) != expected]
+
+
+def idle_control(emulator, hold, advance, context_step, *, on_context=None, expected_regions=()):
+    """Observa la misma duración sin entrada y vuelve al origen de la pulsación."""
+    before = emulator.capture_screen()
+    mismatches = control_mismatches(before, expected_regions)
+    if mismatches:
+        raise ValueError(f"La región {mismatches[0]} previa al control A no coincide con la referencia.")
+    origin = emulator.save_checkpoint()
+    try:
+        held = emulator.step(hold)
+        emulator.step(1)  # Fotograma de liberación de press().
+        while context_step and advance > context_step:
+            frame = emulator.step(context_step)
+            if on_context is not None:
+                on_context(frame)
+            advance -= context_step
+        after = emulator.step(advance)
+    finally:
+        emulator.restore_checkpoint(origin)
+    if emulator.capture_screen() != before:
+        raise ValueError("La restauración del control no reproduce la pantalla inicial.")
+    return before, held, after
+
+
+def save_control(output, control, held, after):
+    """Mantiene las imágenes auxiliares fuera de la secuencia puntuable."""
+    before, idle_held, idle_after = control
+    if held.frame_number != idle_held.frame_number or after.frame_number != idle_after.frame_number:
+        raise ValueError("La pulsación y el control no cubren los mismos fotogramas.")
+    directory = LocalStorage(output).directory("controles_a")
+    result = {
+        "difiere_durante": held.sha256 != idle_held.sha256,
+        "difiere_despues": after.sha256 != idle_after.sha256,
+        "requiere_revision": True,
+    }
+    for label, frame in (("antes", before), ("durante", held), ("sin_boton_durante", idle_held),
+                         ("sin_boton_despues", idle_after)):
+        path = directory / f"{after.frame_number}-{label}.rgb"
+        with path.open("xb") as file:
+            file.write(frame.rgb)
+        result[label] = {"archivo": path.relative_to(output).as_posix(),
+                         "fotograma": frame.frame_number, "sha256": frame.sha256}
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha256")
@@ -89,6 +177,7 @@ def main():
     if not isinstance(rows, list) or not 1 <= len(rows) <= 5000:
         parser.error("Introduce un plan con entre 1 y 5 000 pasos.")
     actions = []
+    control_frames = 0
     for row in rows:
         button = Button(row["boton"]) if "boton" in row else None
         advance = row.get("espera", 1)
@@ -96,6 +185,11 @@ def main():
         if type(advance) is not int or type(hold) is not int or not 1 <= advance <= 3600 or not 1 <= hold <= 120:
             parser.error("Paso con duración fuera de los límites.")
         capture = row.get("captura", False) is True
+        control = row.get("control_a", False)
+        if type(control) is not bool or (control and (args.checkpoint is None or button is not Button.A or not capture)):
+            parser.error("control_a requiere una pulsación A con captura y checkpoint de laboratorio.")
+        if control:
+            control_frames += hold + 1 + advance
         save_checkpoint = row.get("guardar_checkpoint", False)
         if type(save_checkpoint) is not bool or (save_checkpoint and (not capture or args.checkpoint is None)):
             parser.error("guardar_checkpoint requiere una captura en modo laboratorio.")
@@ -104,11 +198,15 @@ def main():
         if npc_before is not None and (not args.reference_oam or button is not Button.A or not capture
                                       or not expected or not isinstance(npc_before, str)):
             parser.error("npc_antes_sha256 requiere OAM, pulsación A, captura y huella posterior.")
-        actions.append((button, advance, hold, capture, expected, npc_before, save_checkpoint))
+        try:
+            regions = control_regions(row)
+        except ValueError as exc:
+            parser.error(str(exc))
+        actions.append((button, advance, hold, capture, expected, npc_before, save_checkpoint, regions))
     duration = sum(advance + (hold + 1 if button is not None else 0)
-                   for button, advance, hold, _, _, _, _ in actions)
-    if args.max_frames is not None and not 1 <= duration <= args.max_frames:
-        parser.error(f"El plan necesita {duration} fotogramas y excede el presupuesto indicado.")
+                   for button, advance, hold, *_ in actions)
+    if args.max_frames is not None and not 1 <= duration + control_frames <= args.max_frames:
+        parser.error(f"El plan necesita {duration + control_frames} fotogramas y excede el presupuesto indicado.")
 
     checkpoint = None
     checkpoint_hash = None
@@ -136,11 +234,14 @@ def main():
             "checkpoint_sha256": checkpoint_hash,
             "planned_frames": duration,
         }
+        if control_frames:
+            provenance["control_frames"] = control_frames
+            provenance["control_context_step"] = args.context_step
         (output / "session.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
         with (output / "captures.jsonl").open("x", encoding="utf-8") as manifest:
             previous_capture = None
 
-            def save(frame, *, context_only=False, npc_before=None, save_checkpoint=False):
+            def save(frame, *, context_only=False, npc_before=None, save_checkpoint=False, control=None):
                 nonlocal previous_capture
                 name = f"{frame.frame_number}.rgb"
                 (output / name).write_bytes(frame.rgb)
@@ -148,6 +249,8 @@ def main():
                             "sha256": frame.sha256, "context_only": context_only}
                 if checkpoint_hash is not None:
                     metadata["checkpoint_sha256"] = checkpoint_hash
+                if control is not None:
+                    metadata["control_a"] = control
                 if args.reference_oam and not context_only:
                     tiles = visible_oam(emulator)
                     metadata["referencia_oam"] = tiles
@@ -171,9 +274,12 @@ def main():
                     }
                 manifest.write(json.dumps(metadata) + "\n")
 
-            for button, advance, hold, capture, expected, npc_before, save_checkpoint in actions:
-                if button is not None:
-                    emulator.press(button, hold)
+            for row, action in zip(rows, actions, strict=True):
+                button, advance, hold, capture, expected, npc_before, save_checkpoint, regions = action
+                control = None
+                if row.get("control_a"):
+                    control = idle_control(emulator, hold, advance, args.context_step, expected_regions=regions)
+                held = emulator.press(button, hold) if button is not None else None
                 if capture and args.context_step:
                     while advance > args.context_step:
                         save(emulator.step(args.context_step), context_only=True)
@@ -182,7 +288,8 @@ def main():
                 if expected is not None and frame.sha256 != expected:
                     raise ValueError(f"El plan divergió en el fotograma {frame.frame_number}.")
                 if capture:
-                    save(frame, npc_before=npc_before, save_checkpoint=save_checkpoint)
+                    evidence = save_control(output, control, held, frame) if control is not None else None
+                    save(frame, npc_before=npc_before, save_checkpoint=save_checkpoint, control=evidence)
     print(output)
 
 

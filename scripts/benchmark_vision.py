@@ -199,25 +199,48 @@ def measure(predict, samples):
     }
 
 
+REQUIRED_SCENES = (Scene.MAP, Scene.DIALOGUE, Scene.MENU, Scene.BATTLE, Scene.TRANSITION)
+
+
+def majority_baseline(support):
+    """Calcula la exactitud de predecir siempre la escena más frecuente de la reserva."""
+    total = sum(support[scene] for scene in REQUIRED_SCENES)
+    largest = max(support[scene] for scene in REQUIRED_SCENES)
+    return {
+        "majority_scenes": [s for s in REQUIRED_SCENES if total and support[s] == largest],
+        "majority_accuracy": largest / total if total else None,
+        "unknown_references": support[Scene.UNKNOWN],
+    }
+
+
 def scene_acceptance(corpus_size, measurements):
     """Evalúa los umbrales de escena. La independencia y las entidades se auditan aparte."""
-    required = (Scene.MAP, Scene.DIALOGUE, Scene.MENU, Scene.BATTLE, Scene.TRANSITION)
+    methods = {}
+    for name, result in measurements.items():
+        matrix = result["confusion_matrix"]
+        baseline = majority_baseline({scene: sum(row.values()) for scene, row in matrix.items()})
+        recall = result["recall"]
+        missing = [s for s in REQUIRED_SCENES if recall[s] is None]
+        below = [s for s in REQUIRED_SCENES if recall[s] is not None and recall[s] < 0.90]
+        ties_or_worse = [
+            s for s in REQUIRED_SCENES
+            if recall[s] is not None and recall[s] <= baseline["majority_accuracy"]
+        ]
+        accuracy_met = result["accuracy"] >= 0.95
+        methods[name] = {
+            **baseline,
+            "accuracy_met": accuracy_met,
+            "missing_scenes": missing,
+            "below_recall": below,
+            "not_above_majority": ties_or_worse,
+            "passed": accuracy_met and not (missing or below or ties_or_worse or baseline["unknown_references"]),
+        }
     return {
         "minimum_corpus_size": 500,
         "minimum_accuracy": 0.95,
         "minimum_recall_per_scene": 0.90,
         "corpus_size_met": corpus_size >= 500,
-        "methods": {
-            name: {
-                "accuracy_met": result["accuracy"] >= 0.95,
-                "missing_scenes": [scene for scene in required if result["recall"][scene] is None],
-                "below_recall": [
-                    scene for scene in required
-                    if result["recall"][scene] is not None and result["recall"][scene] < 0.90
-                ],
-            }
-            for name, result in measurements.items()
-        },
+        "methods": methods,
     }
 
 

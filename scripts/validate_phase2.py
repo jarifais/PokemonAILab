@@ -1,6 +1,7 @@
 """Comprueba la aceptación de percepción y genera un informe privado JSON."""
 
 import argparse
+import hashlib
 import json
 import statistics
 import subprocess
@@ -10,34 +11,66 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import numpy as np
+
 from pokemonailab.emulators import EmulatorMode, ModeError, PyBoyEmulator
 from pokemonailab.perception import Scene
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import SPLITS, read_corpus
-from pokemonailab.visual_entities import Box, Entity, EntityRecognizer, SpanishGlyphReader, entity_metrics, text_metrics
+from pokemonailab.visual_entities import (
+    Box, Entity, EntityRecognizer, SpanishGlyphReader, entity_metrics, luma, text_metrics,
+)
 from pokemonailab.visual_sprites import VisualSpriteSegmenter
 from pokemonailab.visual_state import VisualStateReader
 from pokemonailab.visual_terrain import ENTITY_BY_TERRAIN, Terrain, TileTerrainRecognizer
 from pokemonailab.visual_sequence import ordered_events, read_context
 from pokemonailab.visual_windows import BattleIntroPattern, StructuralSceneRecognizer, TemporalSceneRecognizer, WindowGeometry
 
-from benchmark_vision import scene_acceptance
+from benchmark_vision import REQUIRED_SCENES, majority_baseline, scene_acceptance
 from explore_vision import SPANISH_RED
 from phase2_freeze import build_freeze, verify_freeze
 
 
 NUMERIC_FIELDS = set("ps_actual ps_maximo nivel ataque defensa velocidad especial experiencia pp dinero cantidad".split())
 TEXT_FIELDS = {"nombre", "movimiento", "dialogo"}
+MIN_POSITIVES = 20
+MIN_POSITIVE_SEQUENCES = 2
+UNKNOWN_LOCATION = "sin-localizar"
 
 
-def entity_scope(spec):
+def entity_annotations(frame, spec):
+    """Valida las cajas que cuentan en las métricas de este fotograma."""
     coverage = spec.get("exhaustive_entities", False)
     if coverage is True:
-        return set(Entity)
-    if isinstance(coverage, list):
-        return {Entity(label) for label in coverage}
-    return set()
+        scope = set(Entity)
+    elif isinstance(coverage, list):
+        scope = {Entity(label) for label in coverage}
+    else:
+        return set(), []
+
+    items = spec.get("entities", [])
+    if not isinstance(items, list):
+        raise ValueError(f"Se esperaba una lista de entidades en {frame.sha256}.")
+    expected = []
+    seen = set()
+    for index, item in enumerate(items):
+        label = Entity(item["entity"])
+        if label not in scope:
+            continue
+        coords = item.get("box")
+        if (not isinstance(coords, (list, tuple)) or len(coords) != 4
+                or any(type(n) is not int for n in coords)):
+            raise ValueError(f"Caja inválida de {label} en {frame.sha256}, índice {index}.")
+        box = Box(*coords)
+        if (box.x < 0 or box.y < 0 or box.width <= 0 or box.height <= 0
+                or box.x + box.width > frame.width or box.y + box.height > frame.height):
+            raise ValueError(f"Caja fuera de pantalla o vacía de {label} en {frame.sha256}, índice {index}.")
+        if (label, box) in seen:
+            raise ValueError(f"Caja duplicada de {label} en {frame.sha256}, índice {index}.")
+        seen.add((label, box))
+        expected.append((label, box))
+    return scope, expected
 
 
 def unseen_ocr(row, spec, kind, seen):
@@ -50,10 +83,81 @@ def unseen_ocr(row, spec, kind, seen):
             yield item
 
 
+def item_mask_coverage(corpus, config):
+    """Compara recortes anotados en su posición exacta, sin buscar detecciones."""
+    training = {row.frame.sha256: row.frame for row in corpus if row.split == "entrenamiento"}
+    references = defaultdict(dict)
+    for index, spec in enumerate(config.get("templates", [])):
+        if spec["entity"] != Entity.ITEM or "mask" not in spec:
+            continue
+        if spec["sha256"] not in training:
+            raise ValueError("La plantilla de objeto debe proceder del entrenamiento.")
+        crop = luma(training[spec["sha256"]], region=Box(*spec["box"]))
+        mask = np.frombuffer(bytes.fromhex(spec["mask"]), dtype=np.uint8) != 0
+        if mask.size != crop.size or not mask.any():
+            raise ValueError("Máscara de objeto vacía o con dimensiones incompatibles.")
+        # Los bytes no nulos seleccionan los mismos píxeles, sea cual sea su valor.
+        references[crop.shape, mask.tobytes()][index] = crop.ravel()[mask].tobytes()
+    if not references:
+        return None
+
+    crops = defaultdict(Counter)
+    for row in corpus:
+        if row.split != "prueba" or not row.reviewed:
+            continue
+        spec = config.get("annotations", {}).get(row.frame.sha256, {})
+        _, expected = entity_annotations(row.frame, spec)
+        for label, box in expected:
+            if label == Entity.ITEM:
+                crop = luma(row.frame, region=box)
+                crops[crop.shape][crop.tobytes()] += 1
+
+    masks = []
+    represented = set()
+    sizes = set()
+    for (shape, raw), templates in references.items():
+        sizes.add(shape)
+        patterns = set(templates.values())
+        mask = np.frombuffer(raw, dtype=np.bool_)
+        observed = set()
+        for crop in crops[shape]:
+            signature = np.frombuffer(crop, dtype=np.uint8)[mask].tobytes()
+            observed.add(signature)
+            if signature in patterns:
+                represented.add((shape, crop))
+        masks.append({
+            "template_indices": list(templates),
+            "width": shape[1], "height": shape[0], "pixels": int(mask.sum()),
+            "training_patterns": len(patterns), "distinct_crops": len(crops[shape]),
+            "distinct_patterns": len(observed), "unseen_patterns": len(observed - patterns),
+        })
+    # Una caja puede coincidir con varias máscaras. Contarla una sola vez.
+    return {
+        "masks": masks,
+        "represented_boxes": sum(crops[shape][crop] for shape, crop in represented),
+        "unrepresented_boxes": sum(count for shape in sizes for crop, count in crops[shape].items()
+                                   if (shape, crop) not in represented),
+        "incompatible_boxes": sum(counts.total() for shape, counts in crops.items() if shape not in sizes),
+    }
+
+
 def coverage_matrix(corpus, config):
     test = [row for row in corpus if row.split == "prueba"]
     scenes = {scene: {"frames": 0, "reviewed": 0, "locations": set()} for scene in Scene}
-    entities = {entity: {"positive": 0, "negative": 0, "sequences": set()} for entity in Entity}
+    review = {
+        scene: {"complete": 0, "partial": 0, "none": 0, "exhaustive_frames": dict.fromkeys(Entity, 0)}
+        for scene in Scene
+    }
+    entities = {
+        entity: {"positive": 0, "negative": 0, "sequences": set(), "pending_by_scene_location": {}}
+        for entity in Entity
+    }
+    positive_frames = Counter()
+    positive_locations = defaultdict(set)
+    positives_by_sequence = defaultdict(Counter)
+    positives_by_position = defaultdict(Counter)
+    frames_by_layout = defaultdict(Counter)
+    distinct_crops = defaultdict(set)
     structural = {
         Entity.DIALOGUE_BOX, Entity.MENU_OPTION, Entity.BATTLE_ELEMENT, Entity.BATTLE_POKEMON,
         Entity.HEALTH_BAR, Entity.LEVEL_INDICATOR, Entity.STATUS_CONDITION,
@@ -73,24 +177,55 @@ def coverage_matrix(corpus, config):
                 types.append("tiles")
     if config.get("sprite_background"):
         entities[Entity.NPC].setdefault("detectors", []).append("segmentacion")
-    ocr = {field: {"samples": 0, "sequences": set()} for field in sorted(NUMERIC_FIELDS | TEXT_FIELDS)}
+    entities[Entity.ITEM]["mask_coverage"] = item_mask_coverage(corpus, config)
+    # El lector incluye el espacio en blanco y separa las líneas sin consultar el catálogo.
+    alphabet = {" ", "\n"} | {entry["character"] for entry in config.get("glyphs", [])}
+    ocr = {
+        field: {"samples": 0, "sequences": set(), "missing_glyphs": set(),
+                "samples_missing_glyphs": 0, "glyph_support": {}}
+        for field in sorted(NUMERIC_FIELDS | TEXT_FIELDS)
+    }
     seen_ocr = set()
     for row in test:
         scene = scenes[row.scene]
         scene["frames"] += 1
         scene["reviewed"] += int(row.reviewed)
-        scene["locations"].add(row.location)
+        if row.location != UNKNOWN_LOCATION:
+            scene["locations"].add(row.location)
+        spec = config.get("annotations", {}).get(row.frame.sha256, {}) if row.reviewed else {}
+        scope, expected = entity_annotations(row.frame, spec)
+        for label in Entity:
+            if label not in scope:
+                pending = entities[label]["pending_by_scene_location"]
+                pending.setdefault(row.scene, Counter())[row.location] += 1
         if not row.reviewed:
             continue
         key = (row.session, row.sequence) if row.sequence else None
-        spec = config.get("annotations", {}).get(row.frame.sha256, {})
-        labels = Counter(Entity(item["entity"]) for item in spec.get("entities", []))
-        for label in entity_scope(spec):
+        # La revisión de la escena no implica que se hayan enumerado sus entidades.
+        status = "complete" if len(scope) == len(Entity) else "partial" if scope else "none"
+        review[row.scene][status] += 1
+        boxes = defaultdict(list)
+        if expected:
+            pixels = luma(row.frame)
+            for label, box in expected:
+                boxes[label].append(box)
+                positives_by_position[label][box.x, box.y] += 1
+                crop = box.crop(pixels)
+                distinct_crops[label].add((crop.shape, hashlib.sha256(crop.tobytes()).digest()))
+        for label in scope:
+            review[row.scene]["exhaustive_frames"][label] += 1
             entity = entities[label]
-            entity["positive"] += labels[label]
-            entity["negative"] += int(labels[label] == 0)
-            if labels[label] and key:
-                entity["sequences"].add(key)
+            count = len(boxes[label])
+            entity["positive"] += count
+            entity["negative"] += int(count == 0)
+            if count:
+                frames_by_layout[label][frozenset(boxes[label])] += 1
+                positive_frames[label] += 1
+                if row.location != UNKNOWN_LOCATION:
+                    positive_locations[label].add(row.location)
+                if key:
+                    entity["sequences"].add(key)
+                    positives_by_sequence[label][key] += count
         for kind, allowed in (("numeric", NUMERIC_FIELDS), ("text", TEXT_FIELDS)):
             for item in unseen_ocr(row, spec, kind, seen_ocr):
                 field = item["field"]
@@ -102,6 +237,22 @@ def coverage_matrix(corpus, config):
                 if kind == "text" and (not isinstance(item["expected"], str) or not item["expected"].strip()):
                     raise ValueError(f"Texto de referencia vacío o inválido: {field}.")
                 ocr[field]["samples"] += 1
+                characters = Counter(str(item["expected"]))
+                # Distinguir repeticiones dentro de una lectura de ejemplos en otras secuencias.
+                for character, count in characters.items():
+                    if character in (" ", "\n"):
+                        continue
+                    glyph = ocr[field]["glyph_support"].setdefault(
+                        character, {"occurrences": 0, "samples": 0, "sequences": set()}
+                    )
+                    glyph["occurrences"] += count
+                    glyph["samples"] += 1
+                    if key:
+                        glyph["sequences"].add(key)
+                missing = characters.keys() - alphabet
+                if missing:
+                    ocr[field]["missing_glyphs"].update(missing)
+                    ocr[field]["samples_missing_glyphs"] += 1
                 if key:
                     ocr[field]["sequences"].add(key)
     for scene in scenes.values():
@@ -110,13 +261,51 @@ def coverage_matrix(corpus, config):
         entity.setdefault("detectors", [])
         entity.update(precision=None, recall=None, passed=None)
         entity["sequences"] = len(entity["sequences"])
-        entity["missing_positives"] = max(0, 20 - entity["positive"])
-        entity["missing_sequences"] = max(0, 2 - entity["sequences"])
+        entity["missing_positives"] = max(0, MIN_POSITIVES - entity["positive"])
+        entity["missing_sequences"] = max(0, MIN_POSITIVE_SEQUENCES - entity["sequences"])
         entity["needs_negative"] = entity["negative"] == 0
+        entity["pending_review_frames"] = sum(
+            counts.total() for counts in entity["pending_by_scene_location"].values()
+        )
     for field in ocr.values():
         field["sequences"] = len(field["sequences"])
+        for glyph in field["glyph_support"].values():
+            glyph["sequences"] = len(glyph["sequences"])
+        field["missing_glyphs"] = sorted(field["missing_glyphs"])
         field["missing"] = field["samples"] == 0
-    return {"scenes": scenes, "entities": entities, "ocr": ocr}
+    support = {scene: counts["frames"] for scene, counts in scenes.items()}
+    return {
+        "scenes": scenes, "entities": entities, "ocr": ocr, "entity_review": review,
+        "entity_diversity": {
+            label: {
+                "positive_frames": positive_frames[label],
+                "positive_locations": len(positive_locations[label]),
+                "max_positives_per_sequence": max(positives_by_sequence[label].values(), default=0),
+                "distinct_positions": len(positives_by_position[label]),
+                "max_positives_per_position": max(positives_by_position[label].values(), default=0),
+                "distinct_layouts": len(frames_by_layout[label]),
+                "max_frames_per_layout": max(frames_by_layout[label].values(), default=0),
+                "distinct_crops": len(distinct_crops[label]),
+            }
+            for label in Entity
+        },
+        "baseline": majority_baseline(support),
+        "gaps": {
+            "missing_scenes": [scene for scene in REQUIRED_SCENES if not support[scene]],
+            "unreviewed_frames": sum(not row.reviewed for row in test),
+            "frames_without_sequence": sum(row.sequence is None for row in test),
+            "frames_without_location": sum(row.location == UNKNOWN_LOCATION for row in test),
+            "insufficient_entities": [
+                label for label, counts in entities.items()
+                if counts["missing_positives"] or counts["missing_sequences"] or counts["needs_negative"]
+            ],
+            "incomplete_entity_review": [
+                label for label, counts in entities.items() if counts["pending_review_frames"]
+            ],
+            "missing_fields": [field for field, counts in ocr.items() if counts["missing"]],
+            "fields_missing_glyphs": [field for field, counts in ocr.items() if counts["missing_glyphs"]],
+        },
+    }
 
 
 def build_reader(config, training):
@@ -166,8 +355,11 @@ def evaluate(corpus, config, context=None):
     annotations = config.get("annotations", {})
     matrix = {scene: dict.fromkeys(Scene, 0) for scene in Scene}
     entity_examples = []
+    unscored = {label: {"detections": 0, "frames": 0, "frames_by_scene": dict.fromkeys(Scene, 0)}
+                for label in Entity}
     positives = defaultdict(set)
     negatives = Counter()
+    exhaustive_frames = Counter()
     numeric = []
     text = []
     numeric_by_field = defaultdict(list)
@@ -192,15 +384,20 @@ def evaluate(corpus, config, context=None):
         gaps[row.scene]["context_available" if gap is not None and 1 <= gap <= reader.model.max_gap
                         else "without_context"] += 1
         spec = annotations.get(row.frame.sha256, {}) if row.reviewed else {}
+        scope, expected = entity_annotations(row.frame, spec)
         numeric_specs = tuple(unseen_ocr(row, spec, "numeric", seen_ocr))
         start = time.perf_counter_ns()
         state = reader.observe(row.frame)
         latency.append((time.perf_counter_ns() - start) / 1e6)
         matrix[row.scene][state.scene.scene] += 1
-        scope = entity_scope(spec)
+        # Contar por separado las predicciones sin referencia exhaustiva.
+        outside = Counter(hit.entity for hit in state.entities if hit.entity not in scope)
+        for label, count in outside.items():
+            unscored[label]["detections"] += count
+            unscored[label]["frames"] += 1
+            unscored[label]["frames_by_scene"][row.scene] += 1
         if scope:
-            expected = [(Entity(item["entity"]), Box(*item["box"]))
-                        for item in spec.get("entities", []) if Entity(item["entity"]) in scope]
+            exhaustive_frames.update(scope)
             entity_examples.append(([detection for detection in state.entities if detection.entity in scope], expected))
             present = {label for label, _ in expected}
             for label in scope:
@@ -222,13 +419,17 @@ def evaluate(corpus, config, context=None):
             fields[item["field"]] += 1
     recall = {label: row[label]/sum(row.values()) if sum(row.values()) else None for label, row in matrix.items()}
     accuracy = sum(row[label] for label, row in matrix.items()) / len(test)
-    thresholds = scene_acceptance(len(corpus), {"candidate": {"accuracy": accuracy, "recall": recall}})
+    measurement = {"accuracy": accuracy, "recall": recall, "confusion_matrix": matrix}
+    thresholds = scene_acceptance(len(corpus), {"candidate": measurement})
     scenes = thresholds["methods"]["candidate"]
     entities = entity_metrics(entity_examples)
     for label, metric in entities.items():
-        metric.update(positive_sequences=len(positives[label]), negative_frames=negatives[label])
+        metric.update(positive_sequences=len(positives[label]), negative_frames=negatives[label],
+                      pending_review_frames=len(test) - exhaustive_frames[label])
         metric["passed"] = (
-            metric["tp"] + metric["fn"] >= 20 and len(positives[label]) >= 2 and negatives[label] > 0
+            metric["pending_review_frames"] == 0
+            and metric["tp"] + metric["fn"] >= MIN_POSITIVES
+            and len(positives[label]) >= MIN_POSITIVE_SEQUENCES and negatives[label] > 0
             and metric["precision"] is not None and metric["precision"] >= 0.9
             and metric["recall"] is not None and metric["recall"] >= 0.9
         )
@@ -246,12 +447,12 @@ def evaluate(corpus, config, context=None):
         and ocr["numeric_accuracy"] is not None and ocr["numeric_accuracy"] >= .99
     )
     return {
-        "scene": {"accuracy": accuracy, "recall": recall, "confusion_matrix": matrix, **scenes},
-        "entities": entities, "ocr": ocr,
+        "scene": {**measurement, **scenes},
+        "entities": entities, "ocr": ocr, "unscored_entities": unscored,
         "latency": {"median_ms": statistics.median(latency), "max_ms": max(latency), "frames": len(latency)},
         "corpus_size_met": thresholds["corpus_size_met"],
         "test_reviewed": all(row.reviewed and row.sequence is not None for row in test),
-        "test_locations": len({row.location for row in test}),
+        "test_locations": len({row.location for row in test if row.location != UNKNOWN_LOCATION}),
         "temporal": {"context_frames": context_frames, "per_scene": gaps},
     }
 
@@ -288,6 +489,12 @@ def main():
     storage = LocalStorage()
     output = Path(tempfile.mkdtemp(prefix="phase2-", dir=storage.directory("vision"))) / "report.json"
     report = {"passed": False}
+
+    def finish(code):
+        output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(output)
+        return code
+
     try:
         corpus = read_corpus(args.corpus)
         report["corpus"] = {split: sum(row.split == split for row in corpus) for split in SPLITS}
@@ -296,9 +503,7 @@ def main():
         report["definitive"] = config.get("definitive") is True
         report["coverage"] = coverage_matrix(corpus, config)
         if args.coverage_only:
-            output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-            print(output)
-            return 0
+            return finish(0)
         context = read_context(args.corpus.resolve(), [row for row in corpus if row.split == "prueba"])
         if args.freeze:
             destination = args.freeze.resolve()
@@ -317,6 +522,8 @@ def main():
             )
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         report["evaluation_error"] = str(error)
+        if args.coverage_only:
+            return finish(1)
     try:
         report["human_isolation"] = human_isolation(storage)
     except (ValueError, OSError, RuntimeError) as error:
@@ -330,13 +537,11 @@ def main():
     report["passed"] = bool(
         report.get("integrity") and report.get("corpus_size_met") and report.get("test_reviewed")
         and report.get("definitive") and report.get("freeze_sha256") and report.get("test_locations", 0) >= 2
-        and scene.get("accuracy_met") and not scene["missing_scenes"] and not scene["below_recall"]
-        and all(metric["passed"] for metric in report["entities"].values())
+        and scene.get("passed")
+        and all(report["entities"][label]["passed"] for label in Entity)
         and report["ocr"]["passed"] and report["human_isolation"] and report["regression"]["passed"]
     )
-    output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(output)
-    return 0 if report["passed"] else 1
+    return finish(0 if report["passed"] else 1)
 
 
 if __name__ == "__main__":

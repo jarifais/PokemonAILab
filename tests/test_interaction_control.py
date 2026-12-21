@@ -1,0 +1,546 @@
+import hashlib
+import json
+import sys
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from pokemonailab.emulators import Button, EmulatorMode, PyBoyEmulator, ScreenFrame
+from pokemonailab.visual_entities import Box
+from pokemonailab.visual_windows import WindowGeometry
+from synthetic_rom import write_synthetic_rom
+
+
+@pytest.fixture
+def recorder(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import record_vision
+
+    def run(steps, *options):
+        plan = tmp_path / "plan.json"
+        plan.write_text(json.dumps(steps), encoding="utf-8")
+        argv = ["record_vision.py", "test", str(plan), "--data-dir", str(tmp_path), *options]
+        monkeypatch.setattr(sys, "argv", argv)
+        record_vision.main()
+
+    monkeypatch.setattr(record_vision, "locate_red", lambda storage, digest: None)
+    return record_vision, run
+
+
+def test_match_plan_captures_keeps_repeated_pixels_at_distinct_steps(recorder):
+    from phase2_replay import capture_schedule, match_plan_captures
+
+    frame = ScreenFrame(53, 160, 144, bytes(160 * 144 * 3))
+    steps = [
+        {"espera": 3, "captura": True, "sha256": frame.sha256},
+        {"boton": "up", "pulsacion": 2, "espera": 4},
+        {"boton": "a", "control_a": True, "captura": True, "sha256": frame.sha256},
+        {"captura": True, "sha256": frame.sha256},
+    ]
+    assert capture_schedule(steps, start_frame=50) == {0: 53, 2: 70, 3: 71}
+    last = replace(frame, frame_number=71)
+    assert match_plan_captures(steps, [frame, last], start_frame=50) == [0, 3]
+    for frames in ([], [last, frame], [frame, frame], [replace(frame, frame_number=60)],
+                   [replace(frame, frame_number=69)], [replace(frame, frame_number=True)]):
+        with pytest.raises(ValueError):
+            match_plan_captures(steps, frames, start_frame=50)
+
+
+def test_match_plan_captures_requires_hash_dimensions_and_valid_times(recorder):
+    from phase2_replay import match_plan_captures
+
+    frame = ScreenFrame(1, 160, 144, bytes(160 * 144 * 3))
+    step = {"captura": True, "sha256": frame.sha256}
+    for invalid in ({"captura": True}, dict(step, sha256="0" * 64), dict(step, captura=1),
+                    dict(step, espera=True), dict(step, pulsacion=0)):
+        with pytest.raises(ValueError):
+            match_plan_captures([invalid], [frame])
+    with pytest.raises(ValueError):
+        match_plan_captures([step], [replace(frame, width=144, height=160)])
+    with pytest.raises(ValueError):
+        match_plan_captures([step], [frame], start_frame=-1)
+
+
+@pytest.mark.parametrize("button,capture,control,laboratory", [
+    ("a", True, True, False), ("b", True, True, True),
+    ("a", False, True, True), ("a", True, 1, True),
+])
+def test_control_requires_lab_and_captured_a(recorder, button, capture, control, laboratory, capsys):
+    _, run = recorder
+    options = ["--checkpoint", "unused"] if laboratory else []
+    with pytest.raises(SystemExit):
+        run([{"boton": button, "captura": capture, "control_a": control}], *options)
+    assert "control_a requiere" in capsys.readouterr().err
+
+
+def test_control_regions_use_exact_rgb_and_validate_plan(recorder):
+    module, _ = recorder
+    screen = SimpleNamespace(width=3, height=2, rgb=bytes(range(18)))
+    box = Box(1, 0, 2, 2)
+    digest = hashlib.sha256(screen.rgb[3:9] + screen.rgb[12:18]).hexdigest()
+    assert module.region_sha256(screen, box) == digest
+    region = {"caja": [1, 0, 2, 2], "sha256": digest}
+    assert module.control_regions({"control_a": True, "regiones_antes": [region]}) == [(box, digest)]
+    assert module.control_regions({}) == []
+    with pytest.raises(ValueError, match="control_a"):
+        module.control_regions({"regiones_antes": [region]})
+    for bad in (None, [], [None], [dict(region, caja=[False, 0, 2, 2])], [dict(region, sha256="x" * 64)]):
+        with pytest.raises(ValueError, match="regiones_antes"):
+            module.control_regions({"control_a": True, "regiones_antes": bad})
+    with pytest.raises(ValueError, match="fuera"):
+        module.region_sha256(screen, Box(2, 0, 2, 2))
+
+
+def test_control_reference_moves_only_the_expected_box(recorder):
+    module, _ = recorder
+    screen = SimpleNamespace(width=4, height=3, rgb=bytes(range(36)))
+    source = Box(0, 1, 2, 2)
+    target = Box(2, 0, 2, 2)
+    ref = module.control_reference(screen, source, shift=(2, -1))
+    digest = module.region_sha256(screen, source)
+    assert digest != module.region_sha256(screen, target)
+    assert module.control_regions({"control_a": True, "regiones_antes": [ref]}) == [(target, digest)]
+    for shift in ((3, 0), (0, -2), (-1, 0), (0, 1), (False, 0), (0, 0.5)):
+        with pytest.raises(ValueError):
+            module.control_reference(screen, source, shift=shift)
+    with pytest.raises(ValueError, match="fuera"):
+        module.control_reference(screen, Box(-1, 1, 2, 2), shift=(1, 0))
+
+
+class DirectionScreen:
+    """Un marco aparece durante la espera, con o sin movimientos."""
+
+    mode = EmulatorMode.LABORATORY
+
+    def __init__(self, flashes=()):
+        self.flashes = flashes
+        self.buttons = []
+
+    def restore_checkpoint(self, checkpoint):
+        self.number = checkpoint.frame_number
+
+    def capture_screen(self):
+        pixels = bytearray(160 * 144 * 3)
+        if self.number in self.flashes:
+            for x in (2, 154):
+                for y in (98, 138):
+                    pixels[(160 * y + x) * 3:(160 * y + x) * 3 + 3] = bytes([255]) * 3
+        return ScreenFrame(self.number, 160, 144, bytes(pixels))
+
+    def step(self, frames=1):
+        self.number += frames
+        return self.capture_screen()
+
+    def press(self, button, frames):
+        self.buttons.append((self.number, button, frames))
+        held = self.step(frames)
+        self.step()
+        return held
+
+
+@pytest.fixture
+def direction_control(recorder):
+    from phase2_replay import compare_direction_control
+
+    checkpoint = SimpleNamespace(frame_number=50)
+    sample = DirectionScreen([51])
+    sample.restore_checkpoint(checkpoint)
+    start = sample.capture_screen()
+    dialogue = Box(0, 96, 160, 48)
+    options = dict(initial_sha256=start.sha256, windows=WindowGeometry(sample.step(), dialogue),
+                   max_frames=128, regions=[Box(0, 0, 160, 96), dialogue])
+    steps = [dict(boton=b, pulsacion=9, espera=22, sha256=start.sha256) for b in ("left", "up")]
+    return compare_direction_control, checkpoint, steps, options
+
+
+def test_directions_keep_one_idle_branch_and_observe_transient_dialogue(direction_control):
+    compare, checkpoint, steps, options = direction_control
+    active = DirectionScreen([60, 91, 103])
+    idle = DirectionScreen([60, 104])
+    report = compare(active, idle, checkpoint, steps, **options)
+    assert active.buttons == [(50, Button.LEFT, 9), (82, Button.UP, 9)]
+    assert not idle.buttons and active.number == idle.number == 114
+    assert report["fotogramas_por_rama"] == 64
+    samples = report["muestras"]
+    assert [s["transcurridos"] for s in samples] == [*range(9, 33), *range(41, 65)]
+    assert [s["transcurridos"] for s in samples if s["dialogo_movimiento"]] == [10, 41, 53]
+    assert [s["transcurridos"] for s in samples if s["dialogo_espera"]] == [10, 54]
+    assert samples[1]["entre_ramas"] == [0, 0]
+    assert samples[1]["espera_desde_inicio"] == samples[1]["movimiento_desde_inicio"] == [0, 4]
+    assert samples[24]["entre_ramas"] == [0, 4]
+    assert samples[-1]["movimiento_sha256"] == samples[-1]["espera_sha256"]
+
+
+def test_directions_check_both_origins_plan_and_budget_before_input(direction_control):
+    compare, checkpoint, steps, options = direction_control
+    active, idle = DirectionScreen(), DirectionScreen()
+    for bad in (dict(boton="a"), dict(control_a=True), dict(espera=False), dict(pulsacion=0)):
+        with pytest.raises(ValueError):
+            compare(active, idle, checkpoint, [steps[0], steps[1] | bad], **options)
+    with pytest.raises(ValueError, match="128 fotogramas"):
+        compare(active, idle, checkpoint, steps, **(options | {"max_frames": 127}))
+    with pytest.raises(ValueError, match="independientes"):
+        compare(active, active, checkpoint, steps, **options)
+    with pytest.raises(ValueError, match="inicial"):
+        compare(active, DirectionScreen([50]), checkpoint, steps, **options)
+    window = DirectionScreen([50])
+    window.restore_checkpoint(checkpoint)
+    with pytest.raises(ValueError, match="ya está abierto"):
+        compare(window, DirectionScreen([50]), checkpoint, steps,
+                **(options | {"initial_sha256": window.capture_screen().sha256}))
+    assert not window.buttons
+    idle.mode = EmulatorMode.HUMAN
+    with pytest.raises(ValueError, match="laboratorio"):
+        compare(active, idle, checkpoint, steps, **options)
+    assert active.buttons == idle.buttons == []
+
+
+def test_directions_reject_divergence_at_first_endpoint(direction_control):
+    compare, checkpoint, steps, options = direction_control
+    active = DirectionScreen([82])
+    with pytest.raises(ValueError, match="huella"):
+        compare(active, DirectionScreen(), checkpoint, steps, **options)
+    assert active.buttons == [(50, Button.LEFT, 9)]
+
+
+@pytest.mark.integration
+def test_direction_control_reproduces_animated_cartridge_without_action_buttons(direction_control, tmp_path):
+    compare, _, steps, options = direction_control
+    rom = write_synthetic_rom(tmp_path / "animated.gb", responds=False)
+    with PyBoyEmulator(rom) as active, PyBoyEmulator(rom) as idle:
+        start = active.step(150)
+        checkpoint = active.save_checkpoint()
+        options["initial_sha256"] = start.sha256
+        for step in steps:
+            active.press(Button(step["boton"]), step["pulsacion"])
+            step["sha256"] = active.step(step["espera"]).sha256
+        report = compare(active, idle, checkpoint, steps, **options)
+        assert report == compare(active, idle, checkpoint, steps, **options)
+        assert active.frame_number == idle.frame_number == 214
+        assert all(s["movimiento_sha256"] == s["espera_sha256"] for s in report["muestras"])
+        assert any(any(s["espera_desde_inicio"]) for s in report["muestras"])
+
+
+def test_offline_control_review_can_isolate_context_changes(recorder):
+    module, _ = recorder
+    before = SimpleNamespace(width=2, height=2, rgb=bytes(12))
+    boxes = [Box(0, 0, 1, 1), Box(1, 0, 1, 1), Box(0, 1, 2, 1), Box(1, 1, 1, 1)]
+    refs = [module.control_reference(before, box) for box in boxes]
+    regions = module.control_regions({"control_a": True, "regiones_antes": refs})
+    dialogue = SimpleNamespace(width=2, height=2, rgb=bytes(11) + b"\x01")
+    assert module.control_mismatches(before, regions) == []
+    assert module.control_mismatches(dialogue, regions[:2]) == []
+    assert module.control_mismatches(dialogue, regions) == [3, 4]
+
+
+@pytest.mark.integration
+def test_consecutive_controls_require_their_own_dialogue(recorder, tmp_path, monkeypatch, capsys):
+    module, run = recorder
+    import phase2_replay
+
+    class DialogueScreen(PyBoyEmulator):
+        def capture_screen(self):
+            frame = super().capture_screen()
+            if frame.frame_number <= 150:
+                return frame
+            pixels = bytearray(frame.rgb)
+            pixels[96 * frame.width * 3] ^= 1
+            return replace(frame, rgb=bytes(pixels))
+
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb")
+    checkpoint = tmp_path / "start.palstate"
+    with DialogueScreen(rom) as emulator:
+        before = emulator.step(150)
+        checkpoint.write_bytes(emulator.save_checkpoint().to_bytes())
+        emulator.press(Button.A, 2)
+        after = emulator.step(4)
+        imported = SimpleNamespace(path=rom, sha256=emulator.rom_sha256)
+    for target in (module, phase2_replay):
+        monkeypatch.setattr(target, "locate_red", lambda *_: imported)
+        monkeypatch.setattr(target, "PyBoyEmulator", DialogueScreen)
+    areas = [Box(48, 64, 16, 16), Box(64, 60, 16, 16), Box(0, 96, 160, 48)]
+    plan = [{"boton": "a", "pulsacion": 2, "espera": 4, "captura": True, "control_a": True,
+             "regiones_antes": [module.control_reference(frame, box) for box in areas]}
+            for frame in (before, after)]
+    assert plan[0]["regiones_antes"][:2] == plan[1]["regiones_antes"][:2]
+    run(plan, "--checkpoint", str(checkpoint))
+    output = Path(capsys.readouterr().out.strip())
+    assert phase2_replay.ReplayEvidence.replay_session(output, checkpoint)[2]["controles"] == 2
+    with pytest.raises(ValueError, match="región 3"):
+        run([plan[0], plan[0]], "--checkpoint", str(checkpoint))
+    metadata = output / "session.json"
+    session = json.loads(metadata.read_bytes())
+    session["steps"][1] = plan[0]
+    metadata.write_text(json.dumps(session), encoding="utf-8")
+    with pytest.raises(ValueError, match="región 3"):
+        phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+
+
+@pytest.mark.integration
+def test_control_requires_both_visual_regions_before_input_and_on_replay(recorder, tmp_path, monkeypatch, capsys):
+    module, run = recorder
+    import phase2_replay
+
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb")
+    checkpoint = tmp_path / "start.palstate"
+    with PyBoyEmulator(rom) as emulator:
+        start = emulator.step(150)
+        checkpoint.write_bytes(emulator.save_checkpoint().to_bytes())
+        imported = SimpleNamespace(path=rom, sha256=emulator.rom_sha256)
+    for target in (module, phase2_replay):
+        monkeypatch.setattr(target, "locate_red", lambda *_: imported)
+    regions = [{"caja": b, "sha256": module.region_sha256(start, Box(*b))}
+               for b in ([64, 48, 16, 12], [67, 62, 10, 12])]
+    step = {"boton": "a", "captura": True, "control_a": True, "regiones_antes": regions}
+    run([step], "--checkpoint", str(checkpoint))
+    output = Path(capsys.readouterr().out.strip())
+    assert phase2_replay.ReplayEvidence.replay_session(output, checkpoint)[2]["controles"] == 1
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("No debe iniciarse ninguna rama si la pose no coincide.")
+
+    monkeypatch.setattr(PyBoyEmulator, "press", forbidden)
+    regions[1]["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="región 2"):
+        run([step], "--checkpoint", str(checkpoint))
+    plan = output / "session.json"
+    metadata = json.loads(plan.read_bytes())
+    metadata["steps"] = [step]
+    plan.write_text(json.dumps(metadata), encoding="utf-8")
+    with pytest.raises(ValueError, match="región 2"):
+        phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("responds", [True, False])
+def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path, monkeypatch, capsys, responds):
+    module, run = recorder
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb", responds=responds)
+    checkpoint = tmp_path / "seed.palstate"
+    with PyBoyEmulator(rom) as emulator:
+        before = emulator.step(150)
+        checkpoint.write_bytes(emulator.save_checkpoint().to_bytes())
+        held = emulator.press(Button.A, 8)
+        context = emulator.step(4)
+        after = emulator.step(3)
+        following = emulator.step(2)
+    with PyBoyEmulator(rom) as emulator:
+        emulator.step(150)
+        idle_held = emulator.step(8)
+        emulator.step(1)
+        emulator.step(4)
+        idle_after = emulator.step(3)
+
+    digest = hashlib.sha256(rom.read_bytes()).hexdigest()
+    monkeypatch.setattr(module, "locate_red", lambda *_: SimpleNamespace(path=rom, sha256=digest))
+    plan = [{"boton": "a", "pulsacion": 8, "espera": 7, "captura": True,
+             "control_a": True, "sha256": after.sha256},
+            {"espera": 2, "captura": True, "sha256": following.sha256}]
+    args = ["--checkpoint", str(checkpoint), "--context-step", "4", "--max-frames"]
+    with pytest.raises(SystemExit):
+        run(plan, *args, "33")
+    assert "34 fotogramas" in capsys.readouterr().err
+    assert not (tmp_path / "vision").exists()
+    run(plan, *args, "34")
+    output = Path(capsys.readouterr().out.strip())
+    session = json.loads((output / "session.json").read_bytes())
+    assert session["planned_frames"] == 18 and session["control_frames"] == 16
+    rows = list(map(json.loads, (output / "captures.jsonl").read_bytes().splitlines()))
+    assert [r["sha256"] for r in rows] == [context.sha256, after.sha256, following.sha256]
+    assert rows[0]["context_only"] and "control_a" not in rows[0] and "control_a" not in rows[2]
+    control = rows[1]["control_a"]
+    assert control["requiere_revision"]
+    assert control["difiere_durante"] is responds
+    assert not control["difiere_despues"]
+    for label, frame in (("antes", before), ("durante", held), ("sin_boton_durante", idle_held),
+                         ("sin_boton_despues", idle_after)):
+        record = control[label]
+        path = output / record["archivo"]
+        assert path.parent == output / "controles_a"
+        assert record["fotograma"] == frame.frame_number
+        assert record["sha256"] == frame.sha256
+        assert path.read_bytes() == frame.rgb
+    import phase2_replay
+
+    monkeypatch.setattr(phase2_replay, "locate_red", module.locate_red)
+    wanted, _, report = phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+    assert wanted == {frame.frame_number: frame.sha256 for frame in (context, after, following)}
+    assert session["control_context_step"] == 4
+    assert report == {"controles": 1, "difieren_durante": int(responds), "difieren_despues": 0,
+                      "contexto": [{"fotograma_final": 166, "muestras": 1,
+                                    "cambios_superiores": [], "cambios_inferiores": []}]}
+    regions = [Box(0, 0, 160, 144)]
+    _, _, detail = phase2_replay.ReplayEvidence.replay_session(output, checkpoint, regions=regions)
+    counts = detail["contexto"][0]["pixeles_distintos"]
+    assert (counts["durante"][0] > 0) is responds
+    assert counts["despues"] == [0]
+    del session["control_context_step"]
+    (output / "session.json").write_text(json.dumps(session), encoding="utf-8")
+    assert phase2_replay.ReplayEvidence.replay_session(output, checkpoint)[2] == report
+
+    manifest = output / "captures.jsonl"
+
+    def unexpected_rom_read(*args):
+        pytest.fail("El manifiesto incompleto debe rechazarse antes de abrir la ROM.")
+
+    monkeypatch.setattr(phase2_replay, "locate_red", unexpected_rom_read)
+    early = following.frame_number - 1
+    for modified in (
+        rows[:-1],
+        [*rows[:-1], dict(rows[-1], context_only=True)],
+        [*rows[:-1], dict(rows[-1], fotograma=early, archivo=f"{early}.rgb")],
+    ):
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in modified), encoding="utf-8")
+        with pytest.raises(ValueError, match="capturas finales"):
+            phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+
+
+@pytest.mark.integration
+def test_replay_finds_transient_changes_and_rejects_incomplete_context(recorder, tmp_path, monkeypatch, capsys):
+    module, run = recorder
+    import phase2_replay
+
+    class TransientScreen(PyBoyEmulator):
+        release = None
+
+        def press(self, button, frames=1):
+            self.release = self.frame_number + frames + 1
+            return super().press(button, frames)
+
+        def capture_screen(self):
+            frame = super().capture_screen()
+            if self.release is None:
+                return frame
+            # Cambios sintéticos a ambos lados de la separación entre las filas 95 y 96.
+            offset = frame.frame_number - self.release
+            if offset in (4, 8, 96):
+                pixels = bytearray(frame.rgb)
+                pixels[(95 if offset == 8 else 96) * frame.width * 3] ^= 1
+                return replace(frame, rgb=bytes(pixels))
+            return frame
+
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb", responds=False)
+    checkpoint = tmp_path / "seed.palstate"
+    with PyBoyEmulator(rom) as emulator:
+        emulator.step(150)
+        checkpoint.write_bytes(emulator.save_checkpoint().to_bytes())
+        imported = SimpleNamespace(path=rom, sha256=emulator.rom_sha256)
+    for script in (module, phase2_replay):
+        monkeypatch.setattr(script, "locate_red", lambda *_: imported)
+        monkeypatch.setattr(script, "PyBoyEmulator", TransientScreen)
+    action = {"boton": "a", "pulsacion": 2, "espera": 100, "captura": True, "control_a": True}
+    run([action], "--checkpoint", str(checkpoint), "--context-step", "4", "--max-frames", "206")
+    output = Path(capsys.readouterr().out.strip())
+
+    def replay():
+        return phase2_replay.ReplayEvidence.replay_session(output, checkpoint)[2]
+
+    assert replay() == {"controles": 1, "difieren_durante": 0, "difieren_despues": 0,
+                        "contexto": [{"fotograma_final": 253, "muestras": 24,
+                                      "cambios_superiores": [8], "cambios_inferiores": [4, 96]}]}
+    regions = [Box(0, 95, 1, 1), Box(0, 96, 1, 1), Box(1, 95, 1, 2)]
+    _, _, detail = phase2_replay.ReplayEvidence.replay_session(output, checkpoint, regions=regions)
+    assert detail["regiones"] == [[0, 95, 1, 1], [0, 96, 1, 1], [1, 95, 1, 2]]
+    counts = detail["contexto"][0]["pixeles_distintos"]
+    assert counts["durante"] == counts["despues"] == [0, 0, 0]
+    assert counts["contexto"] == [
+        {"tras_liberacion": n, "recuentos": [int(n == 8), int(n in (4, 96)), 0]}
+        for n in range(4, 100, 4)
+    ]
+    manifest = output / "captures.jsonl"
+    records = manifest.read_bytes()
+    rows = list(map(json.loads, records.splitlines()))
+    mislabeled = [dict(rows[0], context_only=False), *rows[1:]]
+    extra = dict(rows[0], fotograma=155, archivo="155.rgb")
+    for subset, error in (
+        (mislabeled, "capturas finales"),
+        ([extra, *rows], "contexto"),
+        (rows[1::2] + rows[-1:], "contexto"),
+        (rows[-1:], "contexto"),
+    ):
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in subset), encoding="utf-8")
+        with pytest.raises(ValueError, match=error):
+            replay()
+    manifest.write_bytes(records)
+    path = output / rows[0]["archivo"]
+    original = path.read_bytes()
+    path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+    with pytest.raises(ValueError, match="contexto"):
+        replay()
+
+
+def test_region_changes_count_pixels_and_reject_invalid_bounds(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from phase2_replay import region_changes
+
+    frame = SimpleNamespace(width=2, height=1, rgb=bytes(6))
+    # El segundo cambio conserva la luminancia redondeada.
+    rgb = bytes([255, 255, 255, 0, 0, 1])
+    assert region_changes(frame, rgb, [Box(0, 0, 2, 1), Box(1, 0, 1, 1)]) == [2, 1]
+    with pytest.raises(ValueError, match="fuera"):
+        region_changes(frame, rgb, [Box(1, 0, 2, 1)])
+
+
+@pytest.mark.integration
+def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, monkeypatch, capsys):
+    module, run = recorder
+    import phase2_replay
+
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb")
+    checkpoint = tmp_path / "seed.palstate"
+    with PyBoyEmulator(rom) as emulator:
+        emulator.step(150)
+        checkpoint.write_bytes(emulator.save_checkpoint().to_bytes())
+        imported = SimpleNamespace(path=rom, sha256=emulator.rom_sha256)
+    for script in (module, phase2_replay):
+        monkeypatch.setattr(script, "locate_red", lambda *_: imported)
+    action = {"boton": "a", "captura": True, "control_a": True, "espera": 7}
+    run([action, {"espera": 2}, dict(action, espera=9)], "--checkpoint", str(checkpoint))
+    output = Path(capsys.readouterr().out.strip())
+    manifest = output / "captures.jsonl"
+    records = manifest.read_bytes()
+    session = output / "session.json"
+    plan = session.read_bytes()
+
+    def replay():
+        return phase2_replay.ReplayEvidence.replay_session(output, checkpoint)[2]
+
+    assert replay() == {"controles": 2, "difieren_durante": 2, "difieren_despues": 0,
+                        "contexto": [{"fotograma_final": n, "muestras": 0,
+                                      "cambios_superiores": [], "cambios_inferiores": []}
+                                     for n in (166, 186)]}
+    for field, value in (("difiere_despues", True), ("requiere_revision", False),
+                         ("antes", {}), ("sin_boton_durante", None)):
+        rows = list(map(json.loads, records.splitlines()))
+        rows[1]["control_a"][field] = value
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        with pytest.raises(ValueError, match="control A"):
+            replay()
+    rows = list(map(json.loads, records.splitlines()))
+    del rows[0]["control_a"]
+    manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    with pytest.raises(ValueError, match="control A"):
+        replay()
+    manifest.write_bytes(records)
+    metadata = json.loads(plan)
+    metadata["control_frames"] -= 1
+    session.write_text(json.dumps(metadata), encoding="utf-8")
+    with pytest.raises(ValueError, match="duración"):
+        replay()
+    metadata = json.loads(plan)
+    metadata["steps"][1]["sha256"] = "0" * 64
+    session.write_text(json.dumps(metadata), encoding="utf-8")
+    with pytest.raises(ValueError, match="huella del plan"):
+        replay()
+    session.write_bytes(plan)
+    last = json.loads(records.splitlines()[-1])
+    for record in [last, *(last["control_a"][k] for k in ("antes", "durante", "sin_boton_durante",
+                                                           "sin_boton_despues"))]:
+        path = output / record["archivo"]
+        original = path.read_bytes()
+        path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+        with pytest.raises(ValueError, match="imagen"):
+            replay()
+        path.write_bytes(original)

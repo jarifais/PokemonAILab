@@ -7,6 +7,14 @@ from .perception import Observation, Scene
 from .visual_entities import Box, luma
 
 
+MOVE_INFO = Box(0, 64, 88, 40)
+MOVE_LIST = Box(32, 96, 128, 48)
+COMMAND_PANEL = Box(64, 96, 96, 48)
+ITEM_LIST = Box(32, 16, 128, 88)
+PC_QUANTITY = Box(120, 72, 40, 24)
+SHOP_QUANTITY = Box(56, 72, 104, 24)
+
+
 class WindowGeometry:
     """Usa cuatro esquinas calibradas en una captura privada."""
 
@@ -18,6 +26,53 @@ class WindowGeometry:
             pixels[1:7, 1:7], pixels[1:7, -7:-1],
             pixels[-7:-1, 1:7], pixels[-7:-1, -7:-1],
         ])
+        self._top_edge = pixels[1:7, 9:15].copy() if box.width >= 24 else None
+        self._left_edge = pixels[8:16, :8].copy() if box.height >= 24 else None
+        self._right_edge = pixels[8:16, -8:].copy() if box.height >= 24 else None
+
+    def partial_commands(self, frame: ScreenFrame) -> bool:
+        """Comprueba el divisor del panel de órdenes cuando falta una esquina interior."""
+        edge = self._left_edge
+        if (frame.width, frame.height) != (160, 144) or edge is None:
+            return False
+        if not edge.any(axis=1).all() or edge.all(axis=1).any():
+            return False
+        panel = luma(frame, region=COMMAND_PANEL) < 128
+        if not np.all(panel[8:-8, :8].reshape(4, 8, 8) == edge):
+            return False
+        # El marco exterior puede seguir pareciendo un diálogo. Exigir tres
+        # esquinas intactas y una celda en blanco en el extremo restante.
+        upper = panel[:8, :8]
+        lower = panel[-8:, :8]
+        return (
+            np.array_equal(panel[1:7, -7:-1], self._corners[1])
+            and np.array_equal(panel[-7:-1, -7:-1], self._corners[3])
+            and ((not upper.any() and np.array_equal(lower[1:7, 1:7], self._corners[2]))
+                 or (not lower.any() and np.array_equal(upper[1:7, 1:7], self._corners[0])))
+        )
+
+    def shifted_dialogue(self, frame: ScreenFrame, dx: int, dy: int) -> Box | None:
+        """Comprueba el marco visible en la posición indicada por las dos barras."""
+        if (frame.width, frame.height) != (160, 144) or self._top_edge is None:
+            return None
+        if not 1 <= abs(dx) + abs(dy) <= 8 or (dx and dy):
+            return None
+        pixels = luma(frame) < 128
+        # La división de un panel de órdenes rompe el borde horizontal continuo.
+        edge = pixels[97+dy:103+dy, 8+dx:152+dx].reshape(6, 18, 8)
+        if not np.all(edge[:, :, 1:7] == self._top_edge[:, None, :]):
+            return None
+        # Al desplazarse en un solo eje quedan al menos dos esquinas completas.
+        for corner, (x, y) in zip(self._corners, ((1, 97), (153, 97), (1, 137), (153, 137))):
+            x += dx
+            y += dy
+            left, top = max(x, 0), max(y, 0)
+            right, bottom = min(x + 6, 160), min(y + 6, 144)
+            if left < right and top < bottom:
+                visible = corner[top-y:bottom-y, left-x:right-x]
+                if not np.array_equal(pixels[top:bottom, left:right], visible):
+                    return None
+        return Box(max(dx, 0), 96 + dy, 160 - abs(dx), 48 - max(dy, 0))
 
     def locate(self, frame: ScreenFrame) -> list[Box]:
         if frame.width % 8 or frame.height % 8:
@@ -32,7 +87,75 @@ class WindowGeometry:
                 for bottom in bottoms + top + 1:
                     boxes.append(Box(int(left*8), int(top*8), int((right-left+1)*8),
                                      int((bottom-top+1)*8)))
+        # Las dos ventanas de la tienda y el diálogo aportan entre los tres
+        # las cuatro esquinas de un supuesto marco de pantalla completa.
+        full = Box(0, 0, 160, 144)
+        shop = Box(0, 0, 88, 56)
+        money = Box(88, 0, 72, 24)
+        dialogue = Box(0, 96, 160, 48)
+        if set(boxes) == {full, shop, money, dialogue}:
+            gap = tiles[shop.height // 8:dialogue.y // 8]
+            edges = ((0, self._left_edge), (-1, self._right_edge))
+            if all(edge is not None and edge.any() and not edge.all()
+                   and not np.any(np.all(gap[:, side] == edge, axis=(1, 2))) for side, edge in edges):
+                boxes.remove(full)
+        # La lista del PC cubre parte del borde superior del diálogo, incluida
+        # su esquina derecha. Comprobar el resto del marco antes de recuperarlo.
+        if ((width, height) == (20, 18) and ITEM_LIST in boxes
+                and all(box not in boxes for box in (full, dialogue, SHOP_QUANTITY, PC_QUANTITY))
+                and all(edge is not None and edge.any() and not edge.all()
+                        for edge in (self._top_edge, self._left_edge, self._right_edge))):
+            top = dialogue.y // 8
+            exposed = ITEM_LIST.x // 8
+            if (matches[0, top, 0] and matches[2, -1, 0] and matches[3, -1, -1]
+                    and np.all(tiles[top, 1:exposed, 1:7, 1:7] == self._top_edge)
+                    and np.all(tiles[-1, 1:-1, 1:7, 1:7] == self._top_edge)
+                    and np.all(tiles[top+1:-1, 0] == self._left_edge)
+                    and np.all(tiles[top+1:-1, -1] == self._right_edge)):
+                boxes.append(dialogue)
+        # El panel de tipo y PP tapa la esquina superior izquierda de la lista.
+        # Exigimos las otras tres y todo el tramo superior que queda a la vista.
+        if ((width, height) == (20, 18) and MOVE_INFO in boxes and MOVE_LIST not in boxes
+                and self._top_edge is not None and self._top_edge.any()):
+            top, left = MOVE_LIST.y // 8, MOVE_LIST.x // 8
+            exposed = (MOVE_INFO.x + MOVE_INFO.width) // 8
+            if (matches[1, top, -1] and matches[2, -1, left] and matches[3, -1, -1]
+                    and np.all(tiles[top, exposed:-1, 1:7, 1:7] == self._top_edge)):
+                boxes.append(MOVE_LIST)
         return boxes
+
+
+def battle_team_option(frame: ScreenFrame) -> Box | None:
+    """Localiza el símbolo de dos celdas dentro del menú de órdenes confirmado."""
+    box = Box(128, 112, 16, 8)
+    ink = luma(frame, region=box) < 128
+    left, right = np.hsplit(ink, 2)
+    if np.array_equal(left, right):
+        return None
+    for cell in (left, right):
+        if cell.mean() > 0.5 or cell.any(axis=0).sum() < 4 or cell.any(axis=1).sum() < 4:
+            return None
+    return box
+
+
+def stats_health_bar(frame: ScreenFrame) -> Box | None:
+    """Localiza la barra de PS de la ficha sin depender del OCR ni del HUD de combate."""
+    if (frame.width, frame.height) != (160, 144):
+        return None
+    box = Box(103, 26, 50, 4)
+    patch = luma(frame, region=Box(box.x, box.y - 1, box.width, box.height + 2))
+    # Márgenes y esquinas claros, dos bordes largos y dos extremos cerrados.
+    if (patch[[0, -1]].min() < 204 or patch[[1, -2]][:, [0, -1]].min() < 204
+            or patch[[1, -2], 1:-1].max() >= 42 or patch[2:4, [0, -1]].max() >= 42):
+        return None
+    # Las dos filas de relleno deben coincidir y avanzar desde la izquierda.
+    upper, lower = patch[2:4, 1:-1]
+    if not np.array_equal(upper, lower) or upper.min() < 42:
+        return None
+    filled = upper < 204
+    if np.any(filled[1:] & ~filled[:-1]):
+        return None
+    return box
 
 
 def battle_health_bars(frame: ScreenFrame, *, scan_shift: bool = False) -> list[Box]:
@@ -69,19 +192,93 @@ def battle_health_bars(frame: ScreenFrame, *, scan_shift: bool = False) -> list[
     return result
 
 
-def battle_opponent(frame: ScreenFrame, health: list[Box]) -> Box | None:
-    """Localiza la silueta rival cuando el HUD está en su posición normal."""
-    if health != [Box(31, 18, 50, 4), Box(95, 74, 50, 4)]:
+def _battle_offset(health: list[Box], anchor: Box) -> tuple[int, int] | None:
+    if health == [anchor]:
+        return 0, 0
+    if len(health) != 2:
         return None
-    region = Box(96, 0, 64, 56)
-    ys, xs = np.nonzero(region.crop(luma(frame) < 128))
-    if len(xs) < 50:
+    dx, dy = health[0].x - 31, health[0].y - 18
+    if (dx and dy) or abs(dx) + abs(dy) > 8:
         return None
-    x, y = int(xs.min()), int(ys.min())
-    width, height = int(xs.max()) - x + 1, int(ys.max()) - y + 1
+    if health != [Box(31 + dx, 18 + dy, 50, 4), Box(95 + dx, 74 + dy, 50, 4)]:
+        return None
+    return dx, dy
+
+
+def _silhouette(mask: np.ndarray, x: int, y: int, scale: int = 1) -> Box | None:
+    ys, xs = np.nonzero(mask)
+    if len(xs) * scale**2 < 50:
+        return None
+    width, height = (int(np.ptp(xs)) + 1) * scale, (int(np.ptp(ys)) + 1) * scale
     if width < 16 or height < 16:
         return None
-    return Box(region.x + x, region.y + y, width, height)
+    return Box(x + int(xs.min()) * scale, y + int(ys.min()) * scale, width, height)
+
+
+def battle_opponent(frame: ScreenFrame, health: list[Box]) -> Box | None:
+    """Localiza al rival mientras siga visible su indicador de salud."""
+    offset = _battle_offset(health, Box(31, 18, 50, 4))
+    if offset is None or (frame.width, frame.height) != (160, 144):
+        return None
+    dx, dy = offset
+    # Durante el envío o la retirada del Pokémon propio puede quedar sólo el rival.
+    if len(health) == 1:
+        header = luma(frame, region=Box(8, 0, 80, 16)) < 128
+        if not (header[:8].any() and header[8:, 24:56].any()):
+            return None
+    left, top = 96 + dx, max(0, dy)
+    region = luma(frame, region=Box(left, top, min(64, frame.width - left), 56 + dy - top))
+    # Un efecto gris puede rebasar el contorno negro de la figura.
+    return _silhouette(region < 64, left, top) or _silhouette(region < 128, left, top)
+
+
+def battle_back_sprite(frame: ScreenFrame, health: list[Box]) -> Box | None:
+    """Busca la vista trasera ampliada en bloques de 2 × 2 bajo el HUD rival."""
+    offset = _battle_offset(health, Box(95, 74, 50, 4))
+    if offset is None or (frame.width, frame.height) != (160, 144):
+        return None
+    dx, dy = offset
+    # Si hay recorte a la izquierda, empezar en el primer bloque completo.
+    left = dx if dx >= 0 else dx % 2
+    top = 40 + dy
+    pixels = luma(frame, region=Box(left, top, 64 + dx - left, 56))
+    blocks = pixels.reshape(28, 2, -1, 2)
+    solid = (blocks[:, 0, :, 0] < 128) & (np.ptp(blocks, axis=(1, 3)) == 0)
+    # Descartar destellos aislados y trazos finos de las animaciones.
+    if solid.all() or not solid[-4:].any() or 4 * solid.sum() < 0.75 * (pixels < 128).sum():
+        return None
+    return _silhouette(solid, left, top, scale=2)
+
+
+def diagonal_wipe_regions(pixels: np.ndarray) -> tuple[Box, ...]:
+    """Delimita sólo las franjas negras contiguas a los dos frentes del barrido."""
+    if pixels.shape != (144, 160):
+        return ()
+    dark = (pixels.reshape(18, 8, 20, 8) == 0).all(axis=(1, 3))
+
+    def stepped(lengths):
+        # Cada fila empieza en el borde cubierto. Una figura puede interrumpir
+        # algún escalón, pero deben quedar varios pasos de una celda.
+        steps = np.diff(lengths)
+        return (lengths[0] < dark.shape[1] and lengths[-1] > 0
+                and np.count_nonzero(steps == -1) >= 5
+                and np.all((steps >= -2) & (steps <= 0)))
+
+    left = np.logical_and.accumulate(dark, axis=1).sum(axis=1)
+    right = np.logical_and.accumulate(dark[:, ::-1], axis=1).sum(axis=1)
+    for top, bottom in ((right, left), (left, right)):
+        if stepped(top[:9]) and stepped(bottom[9:][::-1]):
+            strips = []
+            for row in range(18):
+                edge = top if row < 9 else bottom
+                width = int(edge[row]) * 8
+                strips.append(Box(0 if edge is left else 160 - width, row * 8, width, 8))
+            return tuple(strips)
+    return ()
+
+
+def has_diagonal_wipe(pixels: np.ndarray) -> bool:
+    return bool(diagonal_wipe_regions(pixels))
 
 
 class StructuralSceneRecognizer:
@@ -105,6 +302,8 @@ class StructuralSceneRecognizer:
         white_hud = (pixels[:88] > 224).mean() > 0.72
         if len(bars) == 2 or (bars and white_hud and dialogue in boxes):
             return Scene.BATTLE, 0.95
+        if len(battle_health_bars(frame, scan_shift=True)) == 2:
+            return Scene.BATTLE, 0.95
         if white_hud and dialogue in boxes and self.battle_intro and self.battle_intro.matches(pixels):
             return Scene.BATTLE, 0.91
         if any(box != dialogue for box in boxes):
@@ -113,6 +312,8 @@ class StructuralSceneRecognizer:
             return Scene.DIALOGUE, 0.85
         if pixels.max() - pixels.min() < 90:
             return Scene.TRANSITION, 0.7
+        if has_diagonal_wipe(pixels):
+            return Scene.TRANSITION, 0.85
         if pixels.std() >= 26 and min((pixels < 224).mean(), (pixels > 24).mean()) >= 0.1:
             return Scene.MAP, 0.6
         return Scene.UNKNOWN, 0.0

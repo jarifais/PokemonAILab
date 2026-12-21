@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Iterable
+from typing import Callable, Iterable
 
 import numpy as np
 
@@ -51,8 +51,10 @@ class Box:
         return intersection / (self.width * self.height + other.width * other.height - intersection)
 
 
-def luma(frame: ScreenFrame) -> np.ndarray:
+def luma(frame: ScreenFrame, *, region: Box | None = None) -> np.ndarray:
     rgb = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
+    if region is not None:
+        rgb = region.crop(rgb)
     return (rgb.astype(np.uint16) @ np.array([3, 6, 1], dtype=np.uint16) // 10).astype(np.uint8)
 
 
@@ -61,6 +63,38 @@ class Detection:
     entity: Entity
     box: Box
     confidence: float
+
+
+PLAYER_BOX = Box(64, 60, 16, 16)
+
+
+def _masked_matches(pixels, template, mask, threshold):
+    """Acota la similitud con una muestra y verifica todos los píxeles de cada candidato."""
+    windows = np.lib.stride_tricks.sliding_window_view(pixels, template.shape)
+    rows, cols = np.nonzero(mask)
+    count = len(rows)
+    sample = np.linspace(0, count - 1, min(24, count), dtype=np.intp)
+    sy, sx = rows[sample], cols[sample]
+    errors = windows[:, :, sy, sx]
+    errors -= template[sy, sx]
+    np.abs(errors, out=errors)
+    # Los errores restantes son no negativos. Dividir por el tamaño total
+    # de la máscara da la mejor puntuación aún posible en cada posición.
+    upper = 1 - errors.sum(axis=-1) / count / 255
+    ys, xs = np.nonzero(upper >= threshold)
+    if len(sample) == count:
+        yield from zip(ys, xs, upper[ys, xs])
+        return
+
+    # Limitar las copias de ventanas incluso en fondos muy repetitivos.
+    batch = max(1, 65536 // template.size)
+    target = template[mask]
+    for start in range(0, len(ys), batch):
+        y, x = ys[start:start+batch], xs[start:start+batch]
+        candidates = windows[y, x][:, mask]
+        scores = 1 - np.abs(candidates - target).mean(axis=1) / 255
+        accepted = scores >= threshold
+        yield from zip(y[accepted], x[accepted], scores[accepted])
 
 
 class EntityRecognizer:
@@ -77,11 +111,69 @@ class EntityRecognizer:
             foreground = np.frombuffer(mask, dtype=np.uint8).reshape(target.shape) != 0
             self._masked.append((label, target, foreground))
 
-    def observe(self, frame: ScreenFrame, *, stride: int = 2, threshold: float = 0.97) -> list[Detection]:
+    def player_in_grass(self, frame: ScreenFrame, *, wipe_visible: np.ndarray | None = None) -> Detection | None:
+        """Contrasta las poses del jugador con una franja de hierba que tapa el cuerpo."""
+        if (frame.width, frame.height) != (160, 144):
+            return None
+        poses = [(template, mask) for label, template, mask in self._masked
+                 if label == Entity.PLAYER and mask.shape == (16, 16)]
+        if not poses:
+            return None
+        pixels = luma(frame)
+        player = PLAYER_BOX.crop(pixels)
+        if wipe_visible is not None:
+            exposed = PLAYER_BOX.crop(wipe_visible)
+            if not exposed[:12].all():
+                return None
+        strip = player[8:12]
+        # La hierba interrumpe el cuerpo con una textura, no con una banda lisa.
+        if np.count_nonzero(strip[:, 1:] != strip[:, :-1]) < 16:
+            return None
+        for template, mask in poses:
+            matches = (player == template) & mask
+            if (mask[:8].sum() < 64 or not np.array_equal(matches[:8], mask[:8])
+                    or not np.ptp(player[:8][mask[:8]])):
+                continue
+            if np.count_nonzero(mask[8:12] & ~matches[8:12]) < 16:
+                continue
+            # Buscar la misma textura en otro bloque de la cuadrícula del mapa.
+            blocks = pixels.reshape(9, 16, 10, 16).transpose(0, 2, 1, 3)
+            offset = (PLAYER_BOX.y + 8) % 16
+            scores = (blocks[:, :, offset:offset+4] == strip).mean(axis=(2, 3))
+            scores[(PLAYER_BOX.y + 8) // 16, PLAYER_BOX.x // 16] = 0
+            if wipe_visible is not None:
+                regions = wipe_visible.reshape(9, 16, 10, 16).transpose(0, 2, 1, 3)
+                scores[~regions[:, :, offset:offset+8].all(axis=(2, 3))] = 0
+            best = scores.max()
+            if best < 0.8:
+                continue
+            if wipe_visible is not None and not exposed[12:].any():
+                # El barrido tapa los pies. Sólo corroboran la pose la cabeza
+                # completa y la textura de hierba repetida fuera del barrido.
+                return Detection(Entity.PLAYER, PLAYER_BOX, 0.8)
+            # Ante un empate, cada fondo plausible debe dejar visibles los pies.
+            backgrounds = blocks[scores == best][:, offset+4:offset+8]
+            visible = matches[12:] & (player[12:] != backgrounds)
+            if wipe_visible is not None:
+                visible &= exposed[12:]
+            if visible.sum(axis=(1, 2)).min() >= 8:
+                return Detection(Entity.PLAYER, PLAYER_BOX, 0.9)
+        return None
+
+    def observe(
+        self, frame: ScreenFrame, *, stride: int = 2, threshold: float = 0.97,
+        accept: Callable[[Detection, np.ndarray | None], bool] | None = None,
+    ) -> list[Detection]:
         if type(stride) is not int or stride < 1 or not 0 < threshold <= 1:
             raise ValueError("Paso o umbral de coincidencia inválido.")
         pixels = luma(frame).astype(np.float32)
         detections = []
+
+        def consider(hit, mask=None):
+            # Una coincidencia oculta no debe desplazar a otra visible al eliminar solapamientos.
+            if accept is None or accept(hit, mask):
+                detections.append(hit)
+
         for label, template in self._templates:
             h, w = template.shape
             if h > frame.height or w > frame.width:
@@ -89,21 +181,18 @@ class EntityRecognizer:
             windows = np.lib.stride_tricks.sliding_window_view(pixels, template.shape)
             for y in range(0, windows.shape[0], stride):
                 matches = 1 - np.abs(windows[y, ::stride] - template).mean(axis=(1, 2)) / 255
-                detections.extend(
-                    Detection(label, Box(int(x) * stride, y, w, h), float(matches[x]))
-                    for x in np.flatnonzero(matches >= threshold)
-                )
+                for x in np.flatnonzero(matches >= threshold):
+                    consider(Detection(label, Box(int(x) * stride, y, w, h), float(matches[x])))
         # Los sprites pueden ocupar píxeles impares y aparecer sobre fondos distintos.
         for label, template, mask in self._masked:
             if template.shape[0] > frame.height or template.shape[1] > frame.width:
                 continue
-            windows = np.lib.stride_tricks.sliding_window_view(pixels, template.shape)
-            for y, row in enumerate(windows):
-                similarity = 1 - np.abs(row[:, mask] - template[mask]).mean(axis=1) / 255
-                detections.extend(
-                    Detection(label, Box(int(x), y, template.shape[1], template.shape[0]), float(similarity[x]))
-                    for x in np.flatnonzero(similarity >= threshold)
-                )
+            # La máscara de un objeto puede cubrir sólo unos pocos trazos de
+            # un NPC. Una coincidencia parcial ocultaría al actor al segmentar.
+            required = 1.0 if label is Entity.ITEM else threshold
+            for y, x, score in _masked_matches(pixels, template, mask, required):
+                box = Box(int(x), int(y), template.shape[1], template.shape[0])
+                consider(Detection(label, box, float(score)), mask)
         kept: list[Detection] = []
         for detection in sorted(detections, key=lambda item: -item.confidence):
             if all(other.entity != detection.entity or other.box.iou(detection.box) < 0.4 for other in kept):
@@ -111,34 +200,69 @@ class EntityRecognizer:
         return kept
 
 
+DEFAULT_GLYPH_ERRORS = 2
+
+
+def glyph_code(glyph: np.ndarray) -> int:
+    """Codifica la máscara binaria de una celda para comparar sus 64 píxeles."""
+    return int.from_bytes(np.packbits(glyph).tobytes(), "big")
+
+
 class SpanishGlyphReader:
     """Lee regiones de celdas de 8 × 8 con glifos españoles etiquetados localmente."""
 
     def __init__(self, examples: Iterable[tuple[str, ScreenFrame, Box]]):
-        self._glyphs: dict[str, list[np.ndarray]] = {" ": [np.zeros((8, 8), dtype=bool)]}
+        self._glyphs: dict[int, str] = {0: " "}
+        self._labels: set[str] = set()
         for character, frame, box in examples:
             if len(character) != 1 or (box.width, box.height) != (8, 8):
                 raise ValueError("Se requiere un carácter y una celda de 8 × 8.")
-            self._glyphs.setdefault(character, []).append(box.crop(luma(frame)) < 128)
+            code = glyph_code(luma(frame, region=box) < 128)
+            self._labels.add(character)
+            if self._glyphs.setdefault(code, character) != character:
+                self._glyphs[code] = "�"
 
-    def read(self, frame: ScreenFrame, region: Box, *, max_errors: int = 2) -> str:
+    def _recognize(self, code: int, max_errors: int) -> str:
+        if code in self._glyphs or max_errors == 0:
+            return self._glyphs.get(code, "�")
+        best, result = max_errors + 1, "�"
+        for reference, character in self._glyphs.items():
+            distance = (code ^ reference).bit_count()
+            if distance < best:
+                best, result = distance, character
+            elif distance == best and character != result:
+                # El empate entre variantes de la misma letra sí permite leerla.
+                result = "�"
+        return result
+
+    def has_reference(self, character: str) -> bool:
+        """Indica si se proporcionó la etiqueta, incluso cuando su forma es ambigua."""
+        return character in self._labels
+
+    def is_shared_enye(self, frame: ScreenFrame, cell: Box) -> bool:
+        """Comprueba si la Ñ exacta usa el cuerpo de la n y carece de variante minúscula."""
+        if (cell.width, cell.height) != (8, 8) or "ñ" in self._glyphs.values():
+            return False
+        ink = luma(frame, region=cell) < 128
+        if self._glyphs.get(glyph_code(ink)) != "Ñ" or not ink[0].any() or not ink[1].any():
+            return False
+        # La virgulilla ocupa las dos primeras filas. Las seis restantes
+        # deben coincidir exactamente con la referencia de la n sin tilde.
+        ink[:2] = False
+        return self._glyphs.get(glyph_code(ink)) == "n"
+
+    def read(self, frame: ScreenFrame, region: Box, *, max_errors: int = DEFAULT_GLYPH_ERRORS) -> str:
         if type(max_errors) is not int or not 0 <= max_errors <= 64:
             raise ValueError("Tolerancia de glifo no válida.")
-        pixels = region.crop(luma(frame)) < 128
+        pixels = luma(frame, region=region) < 128
         if region.width % 8 or region.height % 8:
             raise ValueError("La región debe alinearse con celdas de 8 × 8.")
         lines = []
         for y in range(0, region.height, 8):
             line = ""
             for x in range(0, region.width, 8):
-                glyph = pixels[y : y + 8, x : x + 8]
-                distances = sorted(
-                    (min(int(np.count_nonzero(glyph != example)) for example in examples), character)
-                    for character, examples in self._glyphs.items()
-                )
-                distance, character = distances[0]
-                unique = len(distances) == 1 or distances[1][0] > distance
-                line += character if distance <= max_errors and unique else "�"
+                code = glyph_code(pixels[y : y + 8, x : x + 8])
+                line += self._recognize(code, max_errors)
             lines.append(line.rstrip())
         return "\n".join(lines)
 
@@ -178,6 +302,7 @@ def text_metrics(samples: Iterable[tuple[str, str]], numeric: Iterable[tuple[int
         ),
         "numeric_accuracy": sum(actual == expected for actual, expected in fields) / len(fields) if fields else None,
         "numeric_abstentions": sum(actual is None for actual, _ in fields),
+        "numeric_incorrect": sum(actual is not None and actual != expected for actual, expected in fields),
         "characters": characters, "words": words, "numeric_fields": len(fields),
     }
 

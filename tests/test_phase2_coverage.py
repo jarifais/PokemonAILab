@@ -17,6 +17,35 @@ def audit(monkeypatch):
     return coverage_matrix
 
 
+@pytest.mark.parametrize("failure", [None, "manifest", "config"])
+def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, monkeypatch, capsys, failure):
+    import validate_phase2 as validator
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("El recuento debe limitarse al corpus y la configuración.")
+
+    def read(_):
+        if failure == "manifest":
+            raise PermissionError("Acceso denegado al manifiesto")
+        frame = ScreenFrame(1, 1, 1, bytes(3))
+        return [VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True)]
+
+    config = tmp_path / "config.json"
+    config.write_text("{" if failure == "config" else "{}", encoding="utf-8")
+    monkeypatch.setenv("POKEMONAILAB_HOME", str(tmp_path))
+    monkeypatch.setattr(validator.sys, "argv", ["validate_phase2.py", str(tmp_path), str(config), "--coverage-only"])
+    monkeypatch.setattr(validator, "read_corpus", read)
+    monkeypatch.setattr(validator, "human_isolation", unexpected)
+    monkeypatch.setattr(validator, "evaluate", unexpected)
+    monkeypatch.setattr(validator.subprocess, "run", unexpected)
+    assert validator.main() == int(failure is not None)
+    report = json.loads(Path(capsys.readouterr().out.strip()).read_text(encoding="utf-8"))
+    assert report["passed"] is False
+    assert ("coverage" in report) == (failure is None)
+    assert ("evaluation_error" in report) == (failure is not None)
+    assert "human_isolation" not in report and "regression" not in report
+
+
 def test_coverage_counts_only_reviewed_and_exhaustive_labels(audit):
     frame = ScreenFrame(1, 1, 1, b"\0\0\0")
     other = ScreenFrame(1, 1, 1, b"\xff\xff\xff")
@@ -39,6 +68,365 @@ def test_coverage_counts_only_reviewed_and_exhaustive_labels(audit):
     assert coverage["entities"]["npc"]["negative"] == 0
     assert not coverage["ocr"]["dinero"]["missing"]
     assert coverage["ocr"]["cantidad"]["missing"]
+    assert coverage["gaps"]["unreviewed_frames"] == 1
+    assert len(coverage["gaps"]["missing_scenes"]) == 4
+    assert len(coverage["gaps"]["insufficient_entities"]) == 14
+    assert len(coverage["gaps"]["missing_fields"]) == 13
+
+
+def test_entity_review_separates_scene_review_from_exhaustive_counts(audit):
+    from pokemonailab.visual_entities import Entity
+
+    frames = [ScreenFrame(i, 1, 1, bytes([i] * 3)) for i in range(6)]
+    rows = [VisualSample(Scene.MAP, "prueba", "a", "ruta", f, "s", i != 4)
+            for i, f in enumerate(frames[:5])]
+    rows.append(VisualSample(Scene.MAP, "entrenamiento", "b", "casa", frames[5], "t", True))
+    scopes = [True, list(Entity), ["npc", "npc"], [], True, True]
+    config = {"annotations": {f.sha256: {"exhaustive_entities": scope}
+                              for f, scope in zip(frames, scopes, strict=True)}}
+    report = audit(rows, config)
+    review = report["entity_review"][Scene.MAP]
+    assert (review["complete"], review["partial"], review["none"]) == (2, 1, 1)
+    assert report["gaps"]["unreviewed_frames"] == 1
+    assert review["exhaustive_frames"] == {label: 3 if label == Entity.NPC else 2 for label in Entity}
+    assert not any(report["entity_review"][Scene.BATTLE]["exhaustive_frames"].values())
+    assert report["entities"][Entity.NPC]["pending_review_frames"] == 2
+    assert report["entities"][Entity.NPC]["pending_by_scene_location"] == {Scene.MAP: {"ruta": 2}}
+    assert report["entities"][Entity.DOOR]["pending_review_frames"] == 3
+
+
+def test_positive_and_negative_minimums_cannot_hide_partial_review(audit, monkeypatch):
+    from types import SimpleNamespace
+    import validate_phase2 as validator
+    from pokemonailab.visual_entities import Box, Detection, Entity
+
+    frames = [ScreenFrame(i, 16, 1, bytes([i] * 48)) for i in range(22)]
+    rows = [VisualSample(Scene.MAP, "prueba", "a", "ciudad" if i < 21 else "sin-localizar",
+                         frame, f"s{i // 10}", True) for i, frame in enumerate(frames)]
+    hits = [Detection(label, Box(x, 0, 1, 1), 1.0) for x, label in enumerate(Entity)]
+    annotations = {
+        frame.sha256: {
+            "exhaustive_entities": True,
+            "entities": [{"entity": label, "box": [x, 0, 1, 1]} for x, label in enumerate(Entity)]
+                        if i < 20 else [],
+        }
+        for i, frame in enumerate(frames)
+    }
+    config = {"annotations": annotations}
+    reader = SimpleNamespace(
+        model=SimpleNamespace(reset=lambda: None, max_gap=32),
+        observe=lambda frame: SimpleNamespace(entities=hits if frame.frame_number < 20 else [],
+                                              scene=SimpleNamespace(scene=Scene.MAP)),
+    )
+    monkeypatch.setattr(validator, "build_reader", lambda *_: reader)
+    complete = validator.evaluate(rows, config)
+    assert all(m["passed"] for m in complete["entities"].values())
+    for omitted in Entity:
+        annotations[frames[-1].sha256]["exhaustive_entities"] = [s for s in Entity if s != omitted]
+        coverage = audit(rows, config)
+        result = validator.evaluate(rows, config)
+        metric = result["entities"][omitted]
+        assert metric["tp"] == 20 and metric["negative_frames"] == 1 and metric["positive_sequences"] == 2
+        assert metric["precision"] == metric["recall"] == 1
+        assert result["unscored_entities"][omitted]["detections"] == 0
+        assert [s for s, m in result["entities"].items() if not m["passed"]] == [omitted]
+        assert coverage["gaps"]["insufficient_entities"] == []
+        assert coverage["gaps"]["incomplete_entity_review"] == [omitted]
+        assert metric["pending_review_frames"] == coverage["entities"][omitted]["pending_review_frames"] == 1
+        assert coverage["entities"][omitted]["pending_by_scene_location"] == {Scene.MAP: {"sin-localizar": 1}}
+
+
+def test_unscored_predictions_are_not_false_positives(audit, monkeypatch):
+    from types import SimpleNamespace
+    import validate_phase2 as validator
+    from pokemonailab.visual_entities import Box, Detection, Entity
+
+    frames = [ScreenFrame(i, 2, 1, bytes([i] * 6)) for i in range(4)]
+    rows = [VisualSample(scene, "prueba", "a", "ruta", frames[i], "s", i != 3)
+            for i, scene in enumerate((Scene.MAP, Scene.DIALOGUE, Scene.MAP, Scene.MENU))]
+    config = {"annotations": {frames[0].sha256: {"exhaustive_entities": ["npc"]},
+                              frames[1].sha256: {"exhaustive_entities": ["objeto"]},
+                              frames[3].sha256: {"exhaustive_entities": True}}}
+    hits = [Detection(Entity.NPC, Box(x, 0, 1, 1), 1.0) for x in range(2)]
+    state = SimpleNamespace(entities=hits, scene=SimpleNamespace(scene=Scene.MAP))
+    reader = SimpleNamespace(model=SimpleNamespace(reset=lambda: None, max_gap=32), observe=lambda _: state)
+    monkeypatch.setattr(validator, "build_reader", lambda *_: reader)
+    result = validator.evaluate(rows, config)
+    assert result["entities"]["npc"]["fp"] == 2
+    assert result["entities"]["npc"]["negative_frames"] == 1
+    outside = result["unscored_entities"]["npc"]
+    assert (outside["detections"], outside["frames"]) == (6, 3)
+    assert outside["frames_by_scene"] == {scene: int(scene in (Scene.MAP, Scene.DIALOGUE, Scene.MENU))
+                                          for scene in Scene}
+    assert result["unscored_entities"]["objeto"]["detections"] == 0
+
+
+def test_unknown_location_contributes_examples_without_inflating_diversity(audit):
+    rows = [
+        VisualSample(Scene.MAP, "prueba", f"s{i}", location, ScreenFrame(i, 1, 1, bytes([i] * 3)), "a", True)
+        for i, location in enumerate(("bosque", "sin-localizar"))
+    ]
+    annotations = {
+        row.frame.sha256: {
+            "exhaustive_entities": ["camino"],
+            "entities": [{"entity": "camino", "box": [0, 0, 1, 1]}],
+        }
+        for row in rows
+    }
+    report = audit(rows, {"annotations": annotations})
+    assert report["scenes"][Scene.MAP] == {"locations": ["bosque"], "frames": 2, "reviewed": 2}
+    assert report["gaps"]["frames_without_location"] == 1
+    assert report["entities"]["camino"]["sequences"] == 2
+    assert report["entity_diversity"]["camino"]["positive_frames"] == 2
+    assert report["entity_diversity"]["camino"]["positive_locations"] == 1
+
+
+def test_entity_diversity_counts_reviewed_crops_and_groups_by_session_and_sequence(audit):
+    frames = [ScreenFrame(i, 3, 1, bytes([10] * 6 + [i] * 3)) for i in range(7)]
+    rows = [
+        VisualSample(Scene.MAP, "prueba", "a", "ruta", frames[0], "s", True),
+        VisualSample(Scene.MAP, "prueba", "a", "ruta", frames[1], "s", True),
+        VisualSample(Scene.MAP, "prueba", "b", "ruta", frames[2], "s", True),
+        VisualSample(Scene.MAP, "prueba", "b", "pueblo", frames[3], None, True),
+        VisualSample(Scene.MAP, "prueba", "a", "bosque", frames[4], "s", False),
+        VisualSample(Scene.MAP, "prueba", "a", "bosque", frames[5], "s", True),
+        VisualSample(Scene.MAP, "entrenamiento", "a", "bosque", frames[6], "s", True),
+    ]
+    # Las dos primeras posiciones tienen la misma luminancia en todos los fotogramas.
+    positions = [[0, 1], [1], [1], [2], [2], [2], [2]]
+    annotations = {
+        f.sha256: {
+            "exhaustive_entities": ["npc"] if i == 5 else ["objeto"],
+            "entities": [{"entity": "objeto", "box": [x, 0, 1, 1]} for x in positions[i]],
+        }
+        for i, f in enumerate(frames)
+    }
+    report = audit(rows, {"annotations": annotations})
+    assert report["entities"]["objeto"]["positive"] == 5
+    diversity = report["entity_diversity"]
+    assert len(diversity) == 14
+    assert diversity["objeto"] == {
+        "positive_frames": 4, "positive_locations": 2,
+        "max_positives_per_sequence": 3, "distinct_crops": 2,
+        "distinct_positions": 3, "max_positives_per_position": 3,
+        "distinct_layouts": 3, "max_frames_per_layout": 2,
+    }
+    assert not any(diversity["npc"].values())
+
+
+def test_terrain_layouts_ignore_box_order_and_pixels_but_include_size(audit):
+    rows = []
+    annotations = {}
+    left, right = [0, 0, 1, 1], [1, 0, 1, 1]
+    for i, boxes in enumerate([[left, right], [right, left], [left, [1, 0, 2, 1]], []]):
+        frame = ScreenFrame(i, 3, 1, bytes([i] * 9))
+        rows.append(VisualSample(Scene.MAP, "prueba", "a", "ruta", frame, "s", True))
+        annotations[frame.sha256] = {
+            "exhaustive_entities": ["camino"],
+            "entities": [{"entity": "camino", "box": box} for box in boxes],
+        }
+    report = audit(rows, {"annotations": annotations})
+    paths = report["entity_diversity"]["camino"]
+    assert paths["distinct_layouts"] == 2
+    assert paths["max_frames_per_layout"] == 2
+    assert paths["positive_frames"] == 3
+    assert report["entities"]["camino"]["negative"] == 1
+
+
+def test_player_position_counts_vertical_motion_independently_of_crop_size(audit):
+    rows = []
+    annotations = {}
+    for i, (y, width) in enumerate([(2, 1), (2, 2), (1, 1), (0, 1)]):
+        frame = ScreenFrame(i, 2, 3, bytes([i] * 18))
+        rows.append(VisualSample(Scene.MAP, "prueba", "a", "ruta", frame, "s", i != 3))
+        annotations[frame.sha256] = {
+            "exhaustive_entities": ["personaje"],
+            "entities": [{"entity": "personaje", "box": [0, y, width, 1]}],
+        }
+    report = audit(rows, {"annotations": annotations})
+    player = report["entity_diversity"]["personaje"]
+    assert player["distinct_crops"] == 3
+    assert player["distinct_positions"] == 2
+    assert player["max_positives_per_position"] == 2
+
+
+def test_coverage_requires_two_positive_sequences_and_a_reviewed_negative_per_entity(audit):
+    from pokemonailab.visual_entities import Entity
+
+    frames = [ScreenFrame(i, 16, 16, bytes([i]) * (16 * 16 * 3)) for i in range(21)]
+    corpus = [
+        VisualSample(Scene.MAP, "prueba", "a", "ciudad", frame, f"s{i // 10}", True)
+        for i, frame in enumerate(frames)
+    ]
+    annotations = {
+        frame.sha256: {
+            "exhaustive_entities": True,
+            "entities": [{"entity": label, "box": [x, 0, 1, 1]} for x, label in enumerate(Entity)]
+                        if i < 20 else [],
+        }
+        for i, frame in enumerate(frames)
+    }
+    config = {"annotations": annotations}
+    complete = audit(corpus, config)
+    assert len(complete["entities"]) == 14
+    assert complete["gaps"]["insufficient_entities"] == []
+    assert len(audit(corpus[:-1], config)["gaps"]["insufficient_entities"]) == 14
+    assert len(audit(corpus[1:], config)["gaps"]["insufficient_entities"]) == 14
+    annotations[frames[-1].sha256]["exhaustive_entities"] = [s for s in Entity if s != Entity.DOOR]
+    assert audit(corpus, config)["gaps"]["insufficient_entities"] == [Entity.DOOR]
+    same = [VisualSample(r.scene, r.split, r.session, r.location, r.frame, "s1", True) for r in corpus]
+    assert len(audit(same, config)["gaps"]["insufficient_entities"]) == 14
+
+
+def test_duplicate_box_cannot_supply_twentieth_positive(audit):
+    from pokemonailab.visual_entities import Entity
+
+    frames = [ScreenFrame(i, 10, 1, bytes([i]) * 30) for i in range(3)]
+    rows = [VisualSample(Scene.MAP, "prueba", "a", "ruta", f, f"s{i}", True)
+            for i, f in enumerate(frames)]
+    for label in Entity:
+        annotations = {
+            frame.sha256: {
+                "exhaustive_entities": True,
+                "entities": [{"entity": label, "box": [x, 0, 1, 1]} for x in range(count)],
+            }
+            for frame, count in zip(frames, (10, 9, 0))
+        }
+        config = {"annotations": annotations}
+        counts = audit(rows, config)["entities"][label]
+        assert counts["missing_positives"] == 1 and counts["sequences"] == 2 and counts["negative"] == 1
+        boxes = annotations[frames[1].sha256]["entities"]
+        boxes.append(dict(boxes[0]))
+        with pytest.raises(ValueError, match=f"duplicada de {label} en {frames[1].sha256}, índice 9"):
+            audit(rows, config)
+
+
+@pytest.mark.parametrize("box", [
+    None, [0, 0, 1], [0, 0, True, 1], [0, 0.5, 1, 1], [-1, 0, 1, 1], [0, -1, 1, 1],
+    [0, 0, 0, 1], [0, 0, 1, -1], [1, 0, 2, 1], [0, 1, 1, 2],
+])
+def test_invalid_entity_box_does_not_count_as_evidence(audit, box):
+    frame = ScreenFrame(0, 2, 2, bytes(12))
+    rows = [VisualSample(Scene.MAP, "prueba", "a", "ruta", frame, "s1", True)]
+    spec = {"exhaustive_entities": ["npc"], "entities": [{"entity": "npc", "box": box}]}
+    with pytest.raises(ValueError, match="Caja .* de npc"):
+        audit(rows, {"annotations": {frame.sha256: spec}})
+
+
+def test_coverage_and_evaluation_share_exhaustive_boxes(audit):
+    from validate_phase2 import evaluate
+
+    reference = ScreenFrame(0, 160, 144, bytes(160 * 144 * 3))
+    frame = ScreenFrame(1, 160, 144, bytes([255]) * (160 * 144 * 3))
+    rows = [VisualSample(Scene.MAP, "entrenamiento", "a", "ruta", reference),
+            VisualSample(Scene.MAP, "prueba", "b", "casa", frame, "s1", True)]
+    box = [144, 128, 16, 16]
+    spec = {
+        "exhaustive_entities": ["objeto", "elemento_interactivo"],
+        "entities": [{"entity": label, "box": box} for label in ("objeto", "elemento_interactivo", "npc", "npc")],
+    }
+    config = {"window": {"sha256": reference.sha256, "box": [0, 96, 160, 48]},
+              "annotations": {frame.sha256: spec}}
+    counts = audit(rows, config)["entities"]
+    metrics = evaluate(rows, config)["entities"]
+    for label, total in (("objeto", 1), ("elemento_interactivo", 1), ("npc", 0)):
+        assert counts[label]["positive"] == metrics[label]["tp"] + metrics[label]["fn"] == total
+    spec["entities"].append(dict(spec["entities"][0]))
+    for check in (audit, evaluate):
+        with pytest.raises(ValueError, match="duplicada de objeto"):
+            check(rows, config)
+
+
+def test_item_mask_coverage_distinguishes_background_and_unseen_patterns(audit):
+    def frame(number, pixels):
+        return ScreenFrame(number, 3, 1, bytes(value for value in pixels for _ in range(3)))
+
+    reference = frame(0, [10, 20, 0])
+    rows = [VisualSample(Scene.MAP, "entrenamiento", "a", "bosque", reference)]
+    template = {"entity": "objeto", "sha256": reference.sha256, "box": [0, 0, 2, 1]}
+    config = {"templates": [dict(template, mask=m) for m in ("0100", "ff00", "0001")],
+              "annotations": {}}
+    for i, pixels in enumerate(([10, 20, 1], [10, 20, 2], [10, 30, 3], [40, 20, 4],
+                                [50, 60, 5], [70, 80, 6], [90, 90, 7], [99, 99, 8]), 1):
+        sample = frame(i, pixels)
+        rows.append(VisualSample(Scene.MAP, "prueba", "b", "casa", sample, "s1", i != 7))
+        config["annotations"][sample.sha256] = {
+            "exhaustive_entities": ["objeto"] if i != 8 else ["npc"],
+            "entities": [{"entity": "objeto", "box": [0, 0, 1 if i == 6 else 2, 1]}],
+        }
+    item = audit(rows, config)["entities"]["objeto"]
+    assert item["positive"] == 6 and item["passed"] is None
+    result = item["mask_coverage"]
+    assert result["represented_boxes"] == 4
+    assert result["unrepresented_boxes"] == 1
+    assert result["incompatible_boxes"] == 1
+    assert [m["template_indices"] for m in result["masks"]] == [[0, 1], [2]]
+    for mask in result["masks"]:
+        assert mask["pixels"] == 1 and mask["training_patterns"] == 1
+        assert mask["distinct_crops"] == 4 and mask["distinct_patterns"] == 3
+        assert mask["unseen_patterns"] == 2
+    json.dumps(result)
+
+    # Una segunda apariencia calibrada con la misma máscara cubre el caso pendiente.
+    variant = frame(9, [50, 90, 0])
+    rows.append(VisualSample(Scene.MAP, "entrenamiento", "a", "bosque", variant))
+    config["templates"].append(dict(template, mask="0100", sha256=variant.sha256))
+    updated = audit(rows, config)["entities"]["objeto"]["mask_coverage"]
+    assert updated["represented_boxes"] == 5 and not updated["unrepresented_boxes"]
+    assert updated["masks"][0]["training_patterns"] == 2
+
+
+def test_item_mask_coverage_requires_training_and_a_valid_mask(audit):
+    frame = ScreenFrame(0, 1, 1, bytes(3))
+    template = {"entity": "objeto", "sha256": frame.sha256, "box": [0, 0, 1, 1], "mask": "01"}
+    config = {"templates": [template]}
+    with pytest.raises(ValueError, match="entrenamiento"):
+        audit([VisualSample(Scene.MAP, "prueba", "a", "casa", frame)], config)
+    rows = [VisualSample(Scene.MAP, "entrenamiento", "a", "casa", frame)]
+    for mask in ("00", "0101"):
+        template["mask"] = mask
+        with pytest.raises(ValueError, match="Máscara de objeto"):
+            audit(rows, config)
+    del template["mask"]
+    assert audit(rows, config)["entities"]["objeto"]["mask_coverage"] is None
+
+
+def test_item_variant_at_odd_position_needs_its_own_reference(audit):
+    from validate_phase2 import build_reader
+    from pokemonailab.visual_entities import Box
+
+    def example(number, x, y, background, center):
+        pixels = bytearray([background] * (160 * 144))
+        for dx, dy in ((1, 0), (0, 1), (2, 1), (1, 2)):
+            pixels[(y+dy)*160 + x+dx] = 0
+        pixels[(y+1)*160 + x+1] = center
+        return ScreenFrame(number, 160, 144, bytes(value for value in pixels for _ in range(3)))
+
+    first = example(1, 8, 8, 255, 85)
+    second = example(2, 8, 8, 255, 153)
+    samples = [example(3, 31, 45, 205, 85), example(4, 31, 45, 225, 153)]
+    rows = [VisualSample(Scene.MAP, "entrenamiento", "a", "bosque", f) for f in (first, second)]
+    rows += [VisualSample(Scene.MAP, "prueba", "b", "casa", f, "s1", True) for f in samples]
+    template = {"entity": "objeto", "box": [8, 8, 3, 3], "mask": "000100010101000100"}
+    config = {
+        "window": {"sha256": first.sha256, "box": [0, 96, 160, 48]},
+        "templates": [],
+        "annotations": {f.sha256: {
+            "exhaustive_entities": ["objeto"],
+            "entities": [{"entity": "objeto", "box": [31, 45, 3, 3]}],
+        } for f in samples},
+    }
+    for expected, reference in enumerate((first, second), 1):
+        config["templates"].append(dict(template, sha256=reference.sha256))
+        item = audit(rows, config)["entities"]["objeto"]
+        counts = item["mask_coverage"]
+        assert counts["represented_boxes"] == expected
+        assert counts["masks"][0]["unseen_patterns"] == 2 - expected
+        reader = build_reader(config, {f.sha256: f for f in (first, second)})
+        hits = [[hit.box for hit in reader.entities.observe(f)] for f in samples]
+        assert hits == [[Box(31, 45, 3, 3)]] * expected + [[]] * (2 - expected)
+        assert item["missing_positives"] == 18 and item["missing_sequences"] == 1
+        assert item["needs_negative"] and item["passed"] is None
 
 
 def test_coverage_rejects_text_passed_off_as_numeric_field(audit):
@@ -56,6 +444,83 @@ def test_ocr_repeated_field_does_not_inflate_coverage(audit):
     field = {"field": "nivel", "min": 1, "max": 100, "expected": 6, "box": [0, 0, 8, 8]}
     config = {"annotations": {f.sha256: {"numeric": [field]} for f in (a, b)}}
     assert audit(frames, config)["ocr"]["nivel"]["samples"] == 1
+
+
+def test_equal_current_and_maximum_pp_are_separate_but_repeated_frames_are_not(audit):
+    from validate_phase2 import localized_value
+    from pokemonailab.visual_entities import Box
+    from pokemonailab.visual_state import NumericObservation
+
+    frames = [ScreenFrame(i, 160, 144, bytes([i]) * (160 * 144 * 3)) for i in range(2)]
+    rows = [VisualSample(Scene.BATTLE, "prueba", "a", "ruta", f, "s1", True) for f in frames]
+    fields = [{"field": "pp", "box": [x, 88, 16, 8], "expected": 35, "min": 0, "max": 99}
+              for x in (40, 64)]
+    config = {"annotations": {f.sha256: {"numeric": fields} for f in frames}}
+    assert audit(rows, config)["ocr"]["pp"]["samples"] == 2
+    readings = [NumericObservation("pp", Box(64, 88, 16, 8), 35)]
+    assert [localized_value(readings, field, None) for field in fields] == [None, 35]
+
+
+def test_coverage_reports_missing_glyphs_without_counting_duplicates_or_unreviewed_frames(audit):
+    frames = [ScreenFrame(i, 32, 24, bytes([i]) * (32 * 24 * 3)) for i in range(3)]
+    rows = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", f, "s1", i < 2)
+            for i, f in enumerate(frames)]
+    config = {
+        "glyphs": [{"character": c} for c in "Ao1"],
+        "annotations": {
+            f.sha256: {
+                "text": [{"field": "dialogo", "box": [0, 0, 24, 16],
+                          "expected": "A Á\nóó" if i < 2 else "ñ"}],
+                "numeric": [{"field": "nivel", "box": [0, 16, 16, 8], "expected": 12, "min": 1, "max": 100}],
+            }
+            for i, f in enumerate(frames)
+        },
+    }
+    report = audit(rows, config)
+    assert report["gaps"]["fields_missing_glyphs"] == ["dialogo", "nivel"]
+    assert report["ocr"]["dialogo"]["missing_glyphs"] == ["Á", "ó"]
+    assert report["ocr"]["dialogo"]["samples_missing_glyphs"] == 1
+    assert report["ocr"]["nivel"]["missing_glyphs"] == ["2"]
+    assert report["ocr"]["nivel"]["samples_missing_glyphs"] == 1
+    assert report["ocr"]["nivel"]["glyph_support"] == {
+        digit: {"occurrences": 1, "samples": 1, "sequences": 1} for digit in "12"
+    }
+    assert set(report["ocr"]["dialogo"]["glyph_support"]) == {"A", "Á", "ó"}
+    assert report["ocr"]["dinero"]["missing_glyphs"] == []
+    assert report["ocr"]["dinero"]["glyph_support"] == {}
+    assert report["ocr"]["dinero"]["missing"]
+    config["glyphs"].extend({"character": c} for c in "Áó2")
+    complete = audit(rows, config)
+    assert not complete["gaps"]["fields_missing_glyphs"]
+    assert complete["ocr"]["dialogo"]["samples"] == 1
+    assert complete["ocr"]["dialogo"]["samples_missing_glyphs"] == 0
+    assert complete["ocr"]["dialogo"]["glyph_support"] == report["ocr"]["dialogo"]["glyph_support"]
+    json.dumps(complete)
+
+
+def test_glyph_support_distinguishes_occurrences_samples_and_sequences(audit):
+    examples = [
+        ("a", "s1", "ÉÉ E"),
+        ("a", "s1", "ÉÉ E"),  # Misma lectura en otro fotograma.
+        ("a", "s1", "Éé"),
+        ("b", "s1", "ÉÉ E"),
+        ("b", None, "é"),
+    ]
+    rows = []
+    annotations = {}
+    for i, (session, sequence, expected) in enumerate(examples):
+        frame = ScreenFrame(i, 32, 24, bytes([i]) * (32 * 24 * 3))
+        rows.append(VisualSample(Scene.MENU, "prueba", session, "ciudad", frame, sequence, True))
+        annotations[frame.sha256] = {"text": [
+            {"field": "dialogo", "box": [0, 0, 32, 8], "expected": expected}
+        ]}
+    field = audit(rows, {"annotations": annotations})["ocr"]["dialogo"]
+    assert field["samples"] == 4
+    assert field["glyph_support"] == {
+        "É": {"occurrences": 5, "samples": 3, "sequences": 2},
+        "E": {"occurrences": 2, "samples": 2, "sequences": 2},
+        "é": {"occurrences": 2, "samples": 2, "sequences": 1},
+    }
 
 
 def test_ocr_requires_location_and_field(audit):

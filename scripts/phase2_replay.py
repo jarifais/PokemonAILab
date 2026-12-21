@@ -1,12 +1,196 @@
-"""Reproduce referencias privadas usadas en la excepción de contexto uniforme."""
+"""Reproduce referencias privadas de contexto y controles de interacción y movimiento."""
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
 
+import numpy as np
+
 from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, PyBoyEmulator
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
+from pokemonailab.visual_entities import Box
+from record_vision import control_regions, idle_control
+
+
+def _step_timing(step):
+    wait, hold = step.get("espera", 1), step.get("pulsacion", 8)
+    if type(wait) is not int or type(hold) is not int or not 1 <= wait <= 3600 or not 1 <= hold <= 120:
+        raise ValueError("Duración inválida en el plan de reproducción.")
+    button = Button(step["boton"]) if "boton" in step else None
+    return button, hold, wait
+
+
+def capture_schedule(steps, *, start_frame=0):
+    """Relaciona cada paso con captura con su fotograma final en la rama principal."""
+    if type(start_frame) is not int or start_frame < 0:
+        raise ValueError("Fotograma inicial inválido.")
+    schedule = {}
+    number = start_frame
+    for index, step in enumerate(steps):
+        button, hold, wait = _step_timing(step)
+        number += wait + (hold + 1 if button else 0)
+        if step.get("captura") is True:
+            schedule[index] = number
+    return schedule
+
+
+def match_plan_captures(steps, frames, *, start_frame=0):
+    """Coteja un subconjunto ordenado de capturas con los tiempos y huellas del plan.
+
+    Devuelve los índices de paso. El cotejo documental no reproduce los botones.
+    """
+    schedule = capture_schedule(steps, start_frame=start_frame)
+    by_number = {number: index for index, number in schedule.items()}
+    indices = []
+    previous = start_frame
+    for frame in frames:
+        number = frame.frame_number
+        if type(number) is not int or number <= previous or number not in by_number:
+            raise ValueError("Captura fuera de orden o sin paso coincidente.")
+        index = by_number[number]
+        if (frame.width, frame.height) != (160, 144) or steps[index].get("sha256") != frame.sha256:
+            raise ValueError(f"La captura no coincide con la referencia del paso {index}.")
+        indices.append(index)
+        previous = number
+    if not indices:
+        raise ValueError("Se requiere al menos una captura.")
+    return indices
+
+
+def changed_regions(frame, other_rgb):
+    """Separa las 48 filas inferiores sin presuponer que haya un diálogo."""
+    split = (frame.height - 48) * frame.width * 3
+    return frame.rgb[:split] != other_rgb[:split], frame.rgb[split:] != other_rgb[split:]
+
+
+def region_changes(frame, other_rgb, regions):
+    """Cuenta píxeles RGB distintos una vez por región, incluso si cambian varios canales."""
+    shape = (frame.height, frame.width, 3)
+    first = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(shape)
+    second = np.frombuffer(other_rgb, dtype=np.uint8).reshape(shape)
+    return [int(np.any(box.crop(first) != box.crop(second), axis=2).sum()) for box in regions]
+
+
+def compare_direction_control(movement, idle, checkpoint, steps, *, initial_sha256, windows, max_frames, regions=()):
+    """Compara una secuencia direccional completa con una espera desde el mismo estado.
+
+    Usa dos instancias desechables de laboratorio. Muestrea el último fotograma
+    pulsado, la liberación y cada fotograma de espera, sin reiniciar entre pasos.
+    """
+    if movement is idle or any(emu.mode is not EmulatorMode.LABORATORY for emu in (movement, idle)):
+        raise ValueError("Se requieren dos instancias independientes de laboratorio.")
+    actions = []
+    for step in steps:
+        button = Button(step["boton"])
+        if button not in (Button.LEFT, Button.RIGHT, Button.UP, Button.DOWN) or step.get("control_a"):
+            raise ValueError("El control sólo admite direcciones sin A.")
+        hold, wait = step.get("pulsacion", 8), step.get("espera", 1)
+        if type(hold) is not int or type(wait) is not int or not 1 <= hold <= 120 or not 1 <= wait <= 3600:
+            raise ValueError("Duración inválida en el control de movimiento.")
+        actions.append((button, hold, wait, step.get("sha256")))
+    duration = sum(hold + 1 + wait for _, hold, wait, _ in actions)
+    if not actions or type(max_frames) is not int or 2 * duration > max_frames:
+        raise ValueError(f"Se necesita un plan no vacío con presupuesto para ambas ramas ({2 * duration} fotogramas).")
+
+    movement.restore_checkpoint(checkpoint)
+    idle.restore_checkpoint(checkpoint)
+    start = movement.capture_screen()
+    if (start.frame_number != checkpoint.frame_number or start.sha256 != initial_sha256
+            or idle.capture_screen() != start):
+        raise ValueError("No se reproduce la pantalla inicial del control de movimiento.")
+    dialogue = Box(0, 96, 160, 48)
+    if dialogue in windows.locate(start):
+        raise ValueError("El diálogo ya está abierto al iniciar el control.")
+    regions = tuple(regions)
+    region_changes(start, start.rgb, regions)  # Validar todas las cajas antes de pulsar.
+    samples = []
+
+    def compare(active, passive, elapsed):
+        if active.frame_number != passive.frame_number or active.frame_number != start.frame_number + elapsed:
+            raise ValueError("Las muestras del control de movimiento no están sincronizadas.")
+        samples.append({
+            "transcurridos": elapsed,
+            "movimiento_sha256": active.sha256, "espera_sha256": passive.sha256,
+            "dialogo_movimiento": dialogue in windows.locate(active),
+            "dialogo_espera": dialogue in windows.locate(passive),
+            "entre_ramas": region_changes(active, passive.rgb, regions),
+            "movimiento_desde_inicio": region_changes(active, start.rgb, regions),
+            "espera_desde_inicio": region_changes(passive, start.rgb, regions),
+        })
+
+    elapsed = 0
+    for button, hold, wait, expected in actions:
+        elapsed += hold
+        compare(movement.press(button, hold), idle.step(hold), elapsed)
+        elapsed += 1
+        compare(movement.capture_screen(), idle.step(), elapsed)
+        for _ in range(wait):
+            elapsed += 1
+            compare(movement.step(), idle.step(), elapsed)
+        if expected is not None and samples[-1]["movimiento_sha256"] != expected:
+            raise ValueError("El movimiento no reproduce la huella del plan.")
+    return {
+        "fotograma_inicial": start.frame_number, "inicio_sha256": start.sha256,
+        "fotogramas_por_rama": duration, "muestras": samples,
+        "regiones": [[b.x, b.y, b.width, b.height] for b in regions],
+        "requiere_revision": True,
+    }
+
+
+def replay_idle(emulator, hold, wait, interval, source, context, regions=(), *, expected_regions=()):
+    """Compara la espera sin entrada con las capturas intermedias de la rama con A."""
+    release = emulator.frame_number + hold + 1
+    result = {"fotograma_final": release + wait, "muestras": 0,
+              "cambios_superiores": [], "cambios_inferiores": []}
+    if regions:
+        result["pixeles_distintos"] = {"contexto": []}
+
+    def compare(frame):
+        number = frame.frame_number
+        path = source / f"{number}.rgb"
+        if number not in context or path.is_symlink() or not path.is_file():
+            raise ValueError("Falta una imagen de contexto del control A.")
+        rgb = path.read_bytes()
+        if len(rgb) != len(frame.rgb) or hashlib.sha256(rgb).hexdigest() != context[number]:
+            raise ValueError("Imagen de contexto del control A alterada.")
+        upper, lower = changed_regions(frame, rgb)
+        if regions:
+            result["pixeles_distintos"]["contexto"].append({
+                "tras_liberacion": number - release, "recuentos": region_changes(frame, rgb, regions)
+            })
+        if upper:
+            result["cambios_superiores"].append(number - release)
+        if lower:
+            result["cambios_inferiores"].append(number - release)
+        result["muestras"] += 1
+
+    idle = idle_control(emulator, hold, wait, interval, on_context=compare, expected_regions=expected_regions)
+    return idle, result
+
+
+def verify_control(source, event, idle, held, after):
+    """Contrasta las dos ramas con sus imágenes y metadatos originales."""
+    before, idle_held, idle_after = idle
+    control = event["control_a"]
+    if (not isinstance(control, dict) or control.get("requiere_revision") is not True
+            or control.get("difiere_durante") is not (held.sha256 != idle_held.sha256)
+            or control.get("difiere_despues") is not (after.sha256 != idle_after.sha256)):
+        raise ValueError("Los indicadores del control A no coinciden con la reproducción.")
+    directory = LocalStorage(source).directory("controles_a", create=False)
+    for label, frame in (("antes", before), ("durante", held), ("sin_boton_durante", idle_held),
+                         ("sin_boton_despues", idle_after), ("despues", after)):
+        if label == "despues":
+            record = event
+            path = source / f"{after.frame_number}.rgb"
+        else:
+            record = control.get(label)
+            path = directory / f"{after.frame_number}-{label}.rgb"
+        if (not isinstance(record, dict) or record.get("archivo") != path.relative_to(source).as_posix()
+                or type(record.get("fotograma")) is not int or record["fotograma"] != frame.frame_number
+                or record.get("sha256") != frame.sha256 or path.is_symlink() or path.read_bytes() != frame.rgb):
+            raise ValueError(f"No se reproduce la imagen {label} del control A.")
 
 
 class ReplayEvidence:
@@ -38,8 +222,18 @@ class ReplayEvidence:
 
     def replay(self, key):
         spec = self.entries[key]
-        source = LocalStorage(Path(spec["directorio"])).root
-        checkpoint_file = Path(spec["checkpoint"]).resolve(strict=True)
+        anchors = [row for row in self.rows if (row.session, row.sequence) == key]
+        if not anchors:
+            raise ValueError("La reproducción requiere muestras puntuadas de la secuencia.")
+        wanted, fingerprint, _ = self.replay_session(spec["directorio"], spec["checkpoint"], anchors)
+        self.fingerprints[json.dumps(key, ensure_ascii=False)] = fingerprint
+        return wanted
+
+    @staticmethod
+    def replay_session(directory, checkpoint_path, anchors=(), *, regions=()):
+        """Sin muestras puntuadas, audita exclusivamente sesiones con controles A."""
+        source = LocalStorage(directory).root
+        checkpoint_file = Path(checkpoint_path).resolve(strict=True)
         LocalStorage(checkpoint_file.parent)
         data = checkpoint_file.read_bytes()
         checkpoint_hash = hashlib.sha256(data).hexdigest()
@@ -48,15 +242,17 @@ class ReplayEvidence:
             raise ValueError("El plan de reproducción debe ser local a la sesión.")
         plan_data = plan_file.read_bytes()
         metadata = json.loads(plan_data)
-        anchors = [row for row in self.rows if (row.session, row.sequence) == key]
-        if (not anchors or metadata["checkpoint_sha256"] != checkpoint_hash
+        if (metadata["checkpoint_sha256"] != checkpoint_hash
                 or any(row.checkpoint_sha256 != checkpoint_hash for row in anchors)):
             raise ValueError("La reproducción no acredita el checkpoint de toda la secuencia.")
         checkpoint = Checkpoint.from_bytes(data)
-        rom = locate_red(LocalStorage(), checkpoint.rom_sha256)
         if metadata["rom_sha256"] != checkpoint.rom_sha256:
             raise ValueError("La reproducción corresponde a otra ROM.")
         wanted = {}
+        controls = {}
+        context = {}
+        final_frames = set()
+        unclassified_frames = set()
         captures = source / "captures.jsonl"
         if captures.is_symlink():
             raise ValueError("El índice de capturas debe ser local a la sesión.")
@@ -67,31 +263,82 @@ class ReplayEvidence:
             if type(number) is not int or number <= checkpoint.frame_number or number in wanted:
                 raise ValueError("Fotograma de reproducción inválido o duplicado.")
             wanted[number] = event["sha256"]
+            is_context = event.get("context_only", False)
+            if type(is_context) is not bool:
+                raise ValueError("La marca de contexto de la captura debe ser booleana.")
+            if "context_only" not in event:
+                # Los manifiestos antiguos no distinguían las capturas intermedias.
+                unclassified_frames.add(number)
+            elif not is_context:
+                final_frames.add(number)
+            if (is_context and event.get("archivo") == f"{number}.rgb"
+                    and event.get("checkpoint_sha256") == checkpoint_hash):
+                context[number] = event["sha256"]
+            if "control_a" in event:
+                if event.get("context_only") is not False or event.get("checkpoint_sha256") != checkpoint_hash:
+                    raise ValueError("El control A debe corresponder a la captura final del mismo checkpoint.")
+                controls[number] = event
+        if not anchors and not controls:
+            raise ValueError("La sesión no contiene controles A.")
         if any(wanted.get(row.frame.frame_number) != row.frame.sha256 for row in anchors):
             raise ValueError("La reproducción no incluye todas las muestras puntuadas de la secuencia.")
         anchor_locations = {row.frame.frame_number: row.location for row in anchors}
         ordered = iter(sorted(wanted))
         next_frame = next(ordered, None)
         steps = metadata["steps"]
-        if not 1 <= len(steps) <= 5000 or not 1 <= metadata["planned_frames"] <= 120000:
+        extra = metadata.get("control_frames", 0)
+        if (not 1 <= len(steps) <= 5000 or type(metadata["planned_frames"]) is not int
+                or type(extra) is not int or not 0 <= extra <= metadata["planned_frames"]
+                or not 1 <= metadata["planned_frames"] + extra <= 120000):
             raise ValueError("El plan de reproducción excede el presupuesto.")
+        expected_final = set(capture_schedule(steps, start_frame=checkpoint.frame_number).values())
+        if not final_frames <= expected_final <= final_frames | unclassified_frames:
+            raise ValueError("Las capturas finales del manifiesto no coinciden con los pasos del plan.")
+        if controls and metadata.get("mode") != EmulatorMode.LABORATORY.value:
+            raise ValueError("Los controles A requieren una sesión de laboratorio.")
+        spacing = metadata.get("control_context_step")
+        if spacing is not None and (type(spacing) is not int or not 1 <= spacing <= 32):
+            raise ValueError("Intervalo de contexto del control A inválido.")
+        summary = {"controles": len(controls), "difieren_durante": 0, "difieren_despues": 0,
+                   "contexto": []}
+        if regions:
+            summary["regiones"] = [[b.x, b.y, b.width, b.height] for b in regions]
+        rom = locate_red(LocalStorage(), checkpoint.rom_sha256)
         with PyBoyEmulator(rom.path, mode=EmulatorMode.LABORATORY,
                            expected_rom_sha256=rom.sha256) as emulator:
             emulator.restore_checkpoint(checkpoint)
             end = checkpoint.frame_number + metadata["planned_frames"]
             for step in steps:
-                wait, hold = step.get("espera", 1), step.get("pulsacion", 8)
-                if type(wait) is not int or type(hold) is not int or not 1 <= wait <= 3600 or not 1 <= hold <= 120:
-                    raise ValueError("Duración inválida en el plan de reproducción.")
-                button = Button(step["boton"]) if "boton" in step else None
+                button, hold, wait = _step_timing(step)
                 stop = emulator.frame_number + wait + (hold + 1 if button else 0)
                 if stop > end:
                     raise ValueError("La reproducción excede su duración declarada.")
-                if button:
-                    emulator.press(button, hold)
+                requested = step.get("control_a", False)
+                expected_regions = control_regions(step)
+                event = controls.pop(stop, None)
+                if type(requested) is not bool or requested != (event is not None):
+                    raise ValueError("El control A no corresponde al paso declarado.")
+                if requested:
+                    if button is not Button.A or step.get("captura") is not True:
+                        raise ValueError("El control A exige una pulsación A con captura.")
+                    extra -= hold + 1 + wait
+                    if extra < 0:
+                        raise ValueError("El control A excede la duración declarada.")
+                    interval = spacing
+                    if "control_context_step" not in metadata:
+                        # Las sesiones antiguas solo permiten inferir el intervalo.
+                        interval = next_frame - (stop - wait)
+                        if not 1 <= interval <= wait:
+                            raise ValueError("Intervalo de control A inválido.")
+                    idle, comparison = replay_idle(emulator, hold, wait, interval, source, context, regions,
+                                                   expected_regions=expected_regions)
+                    summary["contexto"].append(comparison)
+                held = emulator.press(button, hold) if button else None
                 while next_frame is not None and next_frame <= stop:
                     if next_frame <= emulator.frame_number:
                         raise ValueError("Captura fuera de la espera causal del plan.")
+                    if requested and next_frame != min(stop, emulator.frame_number + (interval or wait)):
+                        raise ValueError("El contexto del control A no respeta el intervalo.")
                     frame = emulator.step(next_frame - emulator.frame_number)
                     if frame.sha256 != wanted[next_frame]:
                         raise ValueError("La reproducción diverge de la captura declarada.")
@@ -100,17 +347,42 @@ class ReplayEvidence:
                         raise ValueError("La ubicación declarada no coincide con el mapa reproducido.")
                     next_frame = next(ordered, None)
                 if emulator.frame_number < stop:
-                    emulator.step(stop - emulator.frame_number)
+                    frame = emulator.step(stop - emulator.frame_number)
+                if step.get("sha256") is not None and frame.sha256 != step["sha256"]:
+                    raise ValueError("La reproducción diverge de la huella del plan.")
+                if requested:
+                    verify_control(source, event, idle, held, frame)
+                    if regions:
+                        counts = comparison["pixeles_distintos"]
+                        counts["durante"] = region_changes(held, idle[1].rgb, regions)
+                        counts["despues"] = region_changes(frame, idle[2].rgb, regions)
+                    summary["difieren_durante"] += event["control_a"]["difiere_durante"]
+                    summary["difieren_despues"] += event["control_a"]["difiere_despues"]
+            if controls or extra:
+                raise ValueError("Hay controles A o fotogramas de control sin justificar.")
             if next_frame is not None or emulator.frame_number != end:
                 raise ValueError("La reproducción no cubre todas las capturas.")
-        self.fingerprints[json.dumps(key, ensure_ascii=False)] = {
+        fingerprint = {
             "checkpoint": checkpoint_hash, "estado": hashlib.sha256(checkpoint.state).hexdigest(),
             "plan": hashlib.sha256(plan_data).hexdigest(),
             "capturas": hashlib.sha256(capture_data).hexdigest(),
         }
-        return wanted
+        return wanted, fingerprint, summary
 
 
 def uniform_rgb(frame):
     color = frame.rgb[:3]
     return frame.rgb == color * (frame.width * frame.height)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Verifica controles A sin añadir etiquetas al corpus.")
+    parser.add_argument("session", type=Path, help="Directorio privado de la sesión de laboratorio.")
+    parser.add_argument("--checkpoint", type=Path, required=True, help="Estado inicial de esa sesión.")
+    parser.add_argument("--region", type=int, nargs=4, action="append", default=[],
+                        metavar=("X", "Y", "ANCHO", "ALTO"),
+                        help="Compara píxeles con y sin A dentro de esta caja. Se puede repetir.")
+    args = parser.parse_args()
+    regions = [Box(*coords) for coords in args.region]
+    _, _, report = ReplayEvidence.replay_session(args.session, args.checkpoint, regions=regions)
+    print(json.dumps(report))

@@ -13,7 +13,7 @@ from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import _signature
 from pokemonailab.visual_entities import luma
-from pokemonailab.visual_terrain import visible_scroll
+from pokemonailab.visual_terrain import estimate_scroll
 
 from explore_vision import SPANISH_RED
 
@@ -48,13 +48,17 @@ def explore(emulator, output, budget, direction=Button.UP):
                 emulator.press(button, 9)
                 frame = emulator.step(20)
                 signature = _signature(frame)
-                displacement = visible_scroll(before, frame, button)
+                motion = estimate_scroll(before, frame)
+                displacement = motion.for_button(button) if motion else 0
                 row = {
                     "secuencia": 0, "paso": attempted, "fotograma": frame.frame_number,
                     "origen_visual": f"{parent:032x}", "destino_visual": f"{signature:032x}",
                     "boton": button.value, "pulsacion": 9, "espera": 20,
                     "cambio_visible": signature != parent,
                     "desplazamiento_camara_px": displacement,
+                    "camara": None if motion is None else {
+                        "direccion": motion.direction, "pixeles": motion.pixels,
+                    },
                 }
                 if signature == parent:
                     blocked += 1
