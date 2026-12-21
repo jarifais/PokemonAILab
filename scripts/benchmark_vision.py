@@ -200,6 +200,7 @@ def measure(predict, samples):
 
 
 REQUIRED_SCENES = (Scene.MAP, Scene.DIALOGUE, Scene.MENU, Scene.BATTLE, Scene.TRANSITION)
+MIN_CORPUS_SIZE = 500
 
 
 def majority_baseline(support):
@@ -236,10 +237,10 @@ def scene_acceptance(corpus_size, measurements):
             "passed": accuracy_met and not (missing or below or ties_or_worse or baseline["unknown_references"]),
         }
     return {
-        "minimum_corpus_size": 500,
+        "minimum_corpus_size": MIN_CORPUS_SIZE,
         "minimum_accuracy": 0.95,
         "minimum_recall_per_scene": 0.90,
-        "corpus_size_met": corpus_size >= 500,
+        "corpus_size_met": corpus_size >= MIN_CORPUS_SIZE,
         "methods": methods,
     }
 

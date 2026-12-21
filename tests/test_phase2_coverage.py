@@ -338,9 +338,17 @@ def test_unknown_location_contributes_examples_without_inflating_diversity(audit
     report = audit(rows, {"annotations": annotations})
     assert report["scenes"][Scene.MAP] == {"locations": ["bosque"], "frames": 2, "reviewed": 2}
     assert report["gaps"]["frames_without_location"] == 1
+    assert report["gaps"]["missing_corpus_frames"] == 498
+    assert report["gaps"]["missing_test_locations"] == 1
     assert report["entities"]["camino"]["sequences"] == 2
     assert report["entity_diversity"]["camino"]["positive_frames"] == 2
     assert report["entity_diversity"]["camino"]["positive_locations"] == 1
+    training = VisualSample(Scene.MAP, "entrenamiento", "s2", "pueblo", ScreenFrame(2, 1, 1, bytes(3)))
+    gaps = audit([*rows, training], {})["gaps"]
+    assert gaps["missing_corpus_frames"] == 497
+    assert gaps["missing_test_locations"] == 1
+    test = VisualSample(Scene.DIALOGUE, "prueba", "s3", "cueva", ScreenFrame(3, 1, 1, bytes(3)))
+    assert audit([*rows, training, test], {})["gaps"]["missing_test_locations"] == 0
 
 
 def test_entity_diversity_counts_reviewed_crops_and_groups_by_session_and_sequence(audit):

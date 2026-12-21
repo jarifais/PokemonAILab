@@ -27,7 +27,7 @@ from pokemonailab.visual_terrain import ENTITY_BY_TERRAIN, Terrain, TileTerrainR
 from pokemonailab.visual_sequence import ordered_events, read_context
 from pokemonailab.visual_windows import BattleIntroPattern, StructuralSceneRecognizer, TemporalSceneRecognizer, WindowGeometry
 
-from benchmark_vision import REQUIRED_SCENES, majority_baseline, scene_acceptance
+from benchmark_vision import MIN_CORPUS_SIZE, REQUIRED_SCENES, majority_baseline, scene_acceptance
 from explore_vision import SPANISH_RED
 from phase2_freeze import build_freeze, verify_freeze
 
@@ -36,6 +36,7 @@ NUMERIC_FIELDS = set("ps_actual ps_maximo nivel ataque defensa velocidad especia
 TEXT_FIELDS = {"nombre", "movimiento", "dialogo"}
 MIN_POSITIVES = 20
 MIN_POSITIVE_SEQUENCES = 2
+MIN_TEST_LOCATIONS = 2
 UNKNOWN_LOCATION = "sin-localizar"
 
 
@@ -326,6 +327,10 @@ def coverage_matrix(corpus, config):
         },
         "baseline": majority_baseline(support),
         "gaps": {
+            "missing_corpus_frames": max(0, MIN_CORPUS_SIZE - len(corpus)),
+            "missing_test_locations": max(
+                0, MIN_TEST_LOCATIONS - len({location for scene in scenes.values() for location in scene["locations"]})
+            ),
             "missing_scenes": [scene for scene in REQUIRED_SCENES if not support[scene]],
             "unreviewed_frames": sum(not row.reviewed for row in test),
             "frames_without_sequence": sum(row.sequence is None for row in test),
@@ -684,7 +689,8 @@ def main():
     scene = report.get("scene", {})
     report["passed"] = bool(
         report.get("integrity") and report.get("corpus_size_met") and report.get("test_reviewed")
-        and report.get("definitive") and report.get("freeze_sha256") and report.get("test_locations", 0) >= 2
+        and report.get("definitive") and report.get("freeze_sha256")
+        and report.get("test_locations", 0) >= MIN_TEST_LOCATIONS
         and scene.get("passed")
         and all(report["entities"][label]["passed"] for label in Entity)
         and report["ocr"]["passed"] and report["human_isolation"] and report["regression"]["passed"]
