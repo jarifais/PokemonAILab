@@ -27,6 +27,28 @@ def graphics(seed):
     return bytes(pixels)
 
 
+def test_corpus_rejects_two_images_at_same_time_in_one_sequence(tmp_path):
+    rows = [
+        dict(archivo=f"{index}.rgb", fotograma=50, escena="mapa", split="prueba",
+             sesion="sesion", secuencia=f"rama-{index}", ubicacion="zona")
+        for index in range(2)
+    ]
+    for index, row in enumerate(rows):
+        (tmp_path / row["archivo"]).write_bytes(graphics(index))
+    manifest = tmp_path / "manifest.jsonl"
+
+    def save():
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    save()
+    assert len(read_corpus(tmp_path)) == 2
+    rows[1]["secuencia"] = " RAMA-0 "
+    rows[1]["sesion"] = " SESION "
+    save()
+    with pytest.raises(ValueError, match="línea 2.*fotograma.*duplicado"):
+        read_corpus(tmp_path)
+
+
 def test_common_interface_does_not_override_or_duplicate_provenance(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from phase2_freeze import build_freeze

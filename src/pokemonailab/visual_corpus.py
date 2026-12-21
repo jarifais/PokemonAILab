@@ -58,6 +58,7 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
     checkpoints: dict[str, str] = {}
     signatures: list[tuple[str, str, int]] = []
     seen: set[str] = set()
+    seen_times: set[tuple[str, str, int]] = set()
     with (root / "manifest.jsonl").open(encoding="utf-8") as file:
         for line_number, line in enumerate(file, 1):
             try:
@@ -81,6 +82,10 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
                     sequence = sequence.strip().casefold()
                     if sequences.setdefault(sequence, split) != split:
                         raise ValueError("Secuencia compartida entre particiones.")
+                    key = (session, sequence, number)
+                    if key in seen_times:
+                        raise ValueError("Número de fotograma duplicado dentro de la secuencia.")
+                    seen_times.add(key)
                 checkpoint = row.get("checkpoint_sha256")
                 if checkpoint is not None:
                     if not isinstance(checkpoint, str) or re.fullmatch(r"[a-f0-9]{64}", checkpoint) is None:
