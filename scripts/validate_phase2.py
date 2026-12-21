@@ -406,21 +406,30 @@ def build_reader(config, training):
     return VisualStateReader(model, geometry, entities=labels, ocr=ocr, temporal=True, terrain=tiles, sprites=sprites)
 
 
-def localized_value(readings, item, default):
+def localized_reading(readings, item, default):
     target = Box(*item["box"])
     overlaps = [(candidate.box.iou(target), candidate) for candidate in readings
                 if candidate.name == item["field"]]
     best = max(overlaps, key=lambda match: match[0], default=None)
-    if best is None or best[0] < .5 or sum(score == best[0] for score, _ in overlaps) != 1:
-        return default
-    return best[1].value
+    if best is None:
+        return default, "no_field"
+    if best[0] < .5:
+        return default, "low_overlap"
+    if sum(score == best[0] for score, _ in overlaps) != 1:
+        return default, "tied_overlap"
+    return best[1].value, "matched"
 
 
-def ocr_failure(row, item, *, abstained):
+def localized_value(readings, item, default):
+    return localized_reading(readings, item, default)[0]
+
+
+def ocr_failure(row, item, *, abstained, localization):
     return {
         "session": row.session, "sequence": row.sequence, "frame": row.frame.frame_number,
         "field": item["field"], "box": item["box"],
         "reason": "abstention" if abstained else "incorrect",
+        "localization": localization,
     }
 
 
@@ -487,18 +496,18 @@ def evaluate(corpus, config, context=None):
                 else:
                     negatives[label] += 1
         for item in numeric_specs:
-            actual = localized_value(state.numeric, item, None)
+            actual, localization = localized_reading(state.numeric, item, None)
             pair = (actual, item["expected"])
             if actual != item["expected"]:
-                numeric_failures.append(ocr_failure(row, item, abstained=actual is None))
+                numeric_failures.append(ocr_failure(row, item, abstained=actual is None, localization=localization))
             numeric.append(pair)
             numeric_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
         for item in unseen_ocr(row, spec, "text", seen_ocr):
-            actual = localized_value(state.located_text, item, "")
+            actual, localization = localized_reading(state.located_text, item, "")
             pair = (actual, item["expected"])
             if actual != item["expected"]:
-                text_failures.append(ocr_failure(row, item, abstained=actual == ""))
+                text_failures.append(ocr_failure(row, item, abstained=actual == "", localization=localization))
             text.append(pair)
             text_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1

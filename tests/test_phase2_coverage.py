@@ -180,14 +180,31 @@ def test_ocr_failures_identify_frame_and_region(audit, monkeypatch):
     assert report["numeric_accuracy"] == 1 / 3
     assert report["numeric_abstentions"] == report["numeric_incorrect"] == 1
     assert report["numeric_failures"] == [
-        {"session": "a", "sequence": "s1", "frame": 7, "field": "pp", "box": [8, 0, 8, 8], "reason": "abstention"},
-        {"session": "a", "sequence": "s1", "frame": 7, "field": "pp", "box": [16, 0, 8, 8], "reason": "incorrect"},
+        {"session": "a", "sequence": "s1", "frame": 7, "field": "pp", "box": [8, 0, 8, 8],
+         "reason": "abstention", "localization": "low_overlap"},
+        {"session": "a", "sequence": "s1", "frame": 7, "field": "pp", "box": [16, 0, 8, 8],
+         "reason": "incorrect", "localization": "matched"},
     ]
     assert report["character_error_rate"] == report["word_error_rate"] == 2 / 3
     assert report["text_failures"] == [
-        {"session": "a", "sequence": "s1", "frame": 7, "field": "dialogo", "box": [8, 8, 8, 8], "reason": "abstention"},
-        {"session": "a", "sequence": "s1", "frame": 7, "field": "dialogo", "box": [16, 8, 8, 8], "reason": "incorrect"},
+        {"session": "a", "sequence": "s1", "frame": 7, "field": "dialogo", "box": [8, 8, 8, 8],
+         "reason": "abstention", "localization": "low_overlap"},
+        {"session": "a", "sequence": "s1", "frame": 7, "field": "dialogo", "box": [16, 8, 8, 8],
+         "reason": "incorrect", "localization": "matched"},
     ]
+
+
+def test_ocr_localization_distinguishes_absence_tie_and_empty_reading(audit):
+    from types import SimpleNamespace
+    from pokemonailab.visual_entities import Box
+    from validate_phase2 import localized_reading
+
+    item = {"field": "pp", "box": [0, 0, 8, 8]}
+    left = SimpleNamespace(name="pp", box=Box(0, 0, 4, 8), value=None)
+    right = SimpleNamespace(name="pp", box=Box(4, 0, 4, 8), value=5)
+    assert localized_reading([], item, None) == (None, "no_field")
+    assert localized_reading([left, right], item, None) == (None, "tied_overlap")
+    assert localized_reading([left], item, None) == (None, "matched")
 
 
 def test_unscored_predictions_are_not_false_positives(audit, monkeypatch):
