@@ -613,6 +613,8 @@ def human_isolation(storage):
     with PyBoyEmulator(rom.path, mode=EmulatorMode.HUMAN, expected_rom_sha256=rom.sha256) as emulator:
         emulator.step(1)
         for operation in (lambda: emulator.read_memory(0xD363, 1),
+                          lambda: emulator.read_memory(0x8000, 1),
+                          lambda: emulator.read_memory(0xFE00, 1),
                           emulator.save_checkpoint, lambda: emulator.restore_checkpoint(None)):
             try:
                 operation()

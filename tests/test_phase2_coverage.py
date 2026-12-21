@@ -112,6 +112,30 @@ def test_failed_freeze_stops_before_emulation_and_regressions(audit, tmp_path, m
     assert not freeze.exists()
 
 
+@pytest.mark.parametrize("permitted_address", [None, 0x8000, 0xFE00])
+def test_human_isolation_checks_vram_and_oam(audit, tmp_path, monkeypatch, permitted_address):
+    import hashlib
+    from types import SimpleNamespace
+
+    import validate_phase2 as validator
+    from synthetic_rom import write_synthetic_rom
+
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb")
+    reference = SimpleNamespace(path=rom, sha256=hashlib.sha256(rom.read_bytes()).hexdigest())
+    monkeypatch.setattr(validator, "locate_red", lambda *_: reference)
+    if permitted_address is not None:
+        original_read = validator.PyBoyEmulator.read_memory
+
+        def read(emulator, start, length):
+            if start == permitted_address:
+                return bytes(length)
+            return original_read(emulator, start, length)
+
+        monkeypatch.setattr(validator.PyBoyEmulator, "read_memory", read)
+
+    assert validator.human_isolation(tmp_path) is (permitted_address is None)
+
+
 def test_coverage_counts_only_reviewed_and_exhaustive_labels(audit):
     frame = ScreenFrame(1, 1, 1, b"\0\0\0")
     other = ScreenFrame(1, 1, 1, b"\xff\xff\xff")
