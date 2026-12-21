@@ -253,13 +253,15 @@ class ReplayEvidence:
         self.entries = {}
         self.verified = {}
         self.fingerprints = {}
+        self.manifest_sha256 = None
         try:
             metadata = manifest.lstat()
         except FileNotFoundError:
             return
         if S_ISLNK(metadata.st_mode):
             raise ValueError("El manifiesto de reproducción debe ser local al corpus.")
-        entries = json.loads(manifest.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_json_keys)
+        data = manifest.read_bytes()
+        entries = json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique_json_keys)
         if not isinstance(entries, list):
             raise ValueError("El manifiesto de reproducción debe ser una lista.")
         sequences = {(row.session, row.sequence) for row in rows if row.sequence is not None}
@@ -274,6 +276,7 @@ class ReplayEvidence:
             if key in self.entries:
                 raise ValueError("Reproducción duplicada para una secuencia.")
             self.entries[key] = entry
+        self.manifest_sha256 = hashlib.sha256(data).hexdigest()
 
     def covers(self, key, frame):
         if key not in self.entries:

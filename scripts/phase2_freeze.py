@@ -13,6 +13,7 @@ from phase2_replay import ReplayEvidence, uniform_rgb
 
 ROOT = Path(__file__).resolve().parents[1]
 _CONTEXT_NOT_LOADED = object()
+_REPLAYS_NOT_LOADED = object()
 
 
 def digest(path):
@@ -26,16 +27,19 @@ def optional_digest(path):
         return None
 
 
-def snapshot(root, rows, context, *, manifest_data=None, context_data=_CONTEXT_NOT_LOADED):
+def snapshot(
+    root, rows, context, *, manifest_data=None, context_data=_CONTEXT_NOT_LOADED, replay_digest=_REPLAYS_NOT_LOADED
+):
     if context_data is _CONTEXT_NOT_LOADED:
         context_digest = optional_digest(root / "context" / "manifest.jsonl")
     else:
         context_digest = None if context_data is None else hashlib.sha256(context_data).hexdigest()
-    replay_manifest = root / "replays.json"
+    if replay_digest is _REPLAYS_NOT_LOADED:
+        replay_digest = optional_digest(root / "replays.json")
     return {
         "manifest": digest(root / "manifest.jsonl") if manifest_data is None else hashlib.sha256(manifest_data).hexdigest(),
         "context_manifest": context_digest,
-        "replay_manifest": optional_digest(replay_manifest),
+        "replay_manifest": replay_digest,
         "frames": [row.frame.sha256 for row in rows],
         "context_frames": [frame.sha256 for key in sorted(context)
                            for _, frame in sorted(context[key].items())],
@@ -98,7 +102,10 @@ def build_freeze(
         if any(overlaps(key, frame, older_evidence) for key, frame in older_frames):
             raise ValueError("La prueba comparte fotogramas exactos o similares con el historial declarado.")
         history[str(prior)] = {
-            **snapshot(prior, older, older_context, manifest_data=older_manifest, context_data=older_context_data),
+            **snapshot(
+                prior, older, older_context, manifest_data=older_manifest, context_data=older_context_data,
+                replay_digest=older_evidence.manifest_sha256,
+            ),
             "replays": older_evidence.fingerprints,
         }
     sources = [*sorted((ROOT / "src/pokemonailab").rglob("*.py")),
@@ -109,7 +116,10 @@ def build_freeze(
         "version": 2,
         "config_sha256": hashlib.sha256(config_data if config_data is not None else config.read_bytes()).hexdigest(),
         "sources_sha256": {path.relative_to(ROOT).as_posix(): digest(path) for path in sources},
-        "corpus": snapshot(root, rows, context, manifest_data=manifest_data, context_data=context_data),
+        "corpus": snapshot(
+            root, rows, context, manifest_data=manifest_data, context_data=context_data,
+            replay_digest=test_evidence.manifest_sha256,
+        ),
         "replays": test_evidence.fingerprints,
         "previous": history,
     }

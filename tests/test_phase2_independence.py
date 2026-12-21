@@ -210,6 +210,34 @@ def test_frozen_evaluation_checks_the_inputs_it_actually_loaded(tmp_path, monkey
     assert "freeze_sha256" not in report
 
 
+@pytest.mark.parametrize("owner", ["reserved", "history"])
+def test_freeze_checks_the_replay_manifest_it_loaded(tmp_path, monkeypatch, owner):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from phase2_freeze import build_freeze, verify_freeze
+    from phase2_replay import ReplayEvidence
+
+    reserved, history = tmp_path / "reserved", tmp_path / "history"
+    rows = make_corpus(reserved, graphics(1))
+    make_corpus(history, graphics(2))
+    manifest = tmp_path / owner / "replays.json"
+    manifest.write_bytes(b"[]")
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    freeze = tmp_path / "freeze.json"
+    freeze.write_text(json.dumps(build_freeze(reserved, config, rows, {}, [history])), encoding="utf-8")
+    manifest.write_bytes(b"[ ]")
+    original_init = ReplayEvidence.__init__
+
+    def restore_after_loading(evidence, root, samples):
+        original_init(evidence, root, samples)
+        if root == manifest.parent:
+            manifest.write_bytes(b"[]")
+
+    monkeypatch.setattr(ReplayEvidence, "__init__", restore_after_loading)
+    with pytest.raises(ValueError, match="Cambió el corpus"):
+        verify_freeze(freeze, reserved, config, rows, {})
+
+
 def test_common_interface_does_not_override_or_duplicate_provenance(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from phase2_freeze import build_freeze
