@@ -920,9 +920,9 @@ def test_freeze_requires_distinct_history_and_detects_changes(audit, tmp_path, m
         verify_freeze(freeze, root, config, rows, {})
     config.write_text('{"definitive": true}', encoding="utf-8")
 
-    def replace_during_verification(*args):
+    def replace_during_verification(*args, **kwargs):
         freeze.write_bytes(b"{}")
-        return build_freeze(*args)
+        return build_freeze(*args, **kwargs)
 
     monkeypatch.setattr(phase2_freeze, "build_freeze", replace_during_verification)
     assert verify_freeze(freeze, root, config, rows, {}) == hashlib.sha256(valid).hexdigest()

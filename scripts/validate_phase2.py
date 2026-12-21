@@ -670,7 +670,8 @@ def main():
         report["corpus"] = {split: sum(row.split == split for row in corpus) for split in SPLITS}
         report["integrity"] = all(report["corpus"].values())
         try:
-            config = json.loads(args.config.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_json_keys)
+            config_data = args.config.read_bytes()
+            config = json.loads(config_data.decode("utf-8-sig"), object_pairs_hook=unique_json_keys)
         except ValueError as error:
             raise ValueError(f"Configuración visual inválida. {error}") from error
         if not isinstance(config, dict):
@@ -684,13 +685,15 @@ def main():
         if args.freeze:
             destination = args.freeze.resolve()
             LocalStorage(destination.parent)
-            frozen = build_freeze(args.corpus, args.config, corpus, context, args.previous)
+            frozen = build_freeze(args.corpus, args.config, corpus, context, args.previous, config_data=config_data)
             with destination.open("x", encoding="utf-8") as file:
                 json.dump(frozen, file, ensure_ascii=False, indent=2)
             print(destination)
             return 0
         if args.frozen:
-            report["freeze_sha256"] = verify_freeze(args.frozen, args.corpus, args.config, corpus, context)
+            report["freeze_sha256"] = verify_freeze(
+                args.frozen, args.corpus, args.config, corpus, context, config_data=config_data
+            )
         report.update(evaluate(corpus, config, context))
         for label, metrics in report["entities"].items():
             report["coverage"]["entities"][label].update(

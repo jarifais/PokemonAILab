@@ -140,6 +140,40 @@ def test_replay_manifest_rejects_invalid_sequence_references(tmp_path, monkeypat
         ReplayEvidence(root, rows)
 
 
+def test_frozen_evaluation_checks_the_config_it_actually_loaded(tmp_path, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import validate_phase2 as validator
+
+    reserved, history = tmp_path / "reserved", tmp_path / "history"
+    rows = make_corpus(reserved, graphics(1))
+    make_corpus(history, graphics(2))
+    config = tmp_path / "config.json"
+    original = b'{"definitive": true}'
+    config.write_bytes(original)
+    freeze = tmp_path / "freeze.json"
+    freeze.write_text(json.dumps(validator.build_freeze(reserved, config, rows, {}, [history])), encoding="utf-8")
+    config.write_bytes(b'{"definitive": false}')
+
+    def replace_after_loading(loaded, _):
+        assert loaded["definitive"] is False
+        config.write_bytes(original)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("La configuración cargada no coincide con la congelada.")
+
+    monkeypatch.setenv("POKEMONAILAB_HOME", str(tmp_path))
+    monkeypatch.setattr(validator.sys, "argv", ["validate_phase2.py", str(reserved), str(config), "--frozen", str(freeze)])
+    monkeypatch.setattr(validator, "check_training_references", replace_after_loading)
+    monkeypatch.setattr(validator, "evaluate", unexpected)
+    monkeypatch.setattr(validator, "human_isolation", unexpected)
+    monkeypatch.setattr(validator.subprocess, "run", unexpected)
+
+    assert validator.main() == 1
+    report = json.loads(Path(capsys.readouterr().out.strip()).read_text(encoding="utf-8"))
+    assert "Cambió el corpus, la configuración" in report["evaluation_error"]
+    assert "freeze_sha256" not in report
+
+
 def test_common_interface_does_not_override_or_duplicate_provenance(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from phase2_freeze import build_freeze

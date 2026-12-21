@@ -38,7 +38,7 @@ def snapshot(root, rows, context):
     }
 
 
-def build_freeze(root, config, rows, context, previous):
+def build_freeze(root, config, rows, context, previous, *, config_data=None):
     root = LocalStorage(root).root
     config = Path(config).resolve()
     LocalStorage(config.parent)
@@ -97,7 +97,7 @@ def build_freeze(root, config, rows, context, previous):
                ROOT / "scripts/propose_lab_annotations.py", ROOT / "scripts/phase2_replay.py", Path(__file__)]
     return {
         "version": 2,
-        "config_sha256": digest(config),
+        "config_sha256": hashlib.sha256(config_data if config_data is not None else config.read_bytes()).hexdigest(),
         "sources_sha256": {path.relative_to(ROOT).as_posix(): digest(path) for path in sources},
         "corpus": snapshot(root, rows, context),
         "replays": test_evidence.fingerprints,
@@ -105,11 +105,11 @@ def build_freeze(root, config, rows, context, previous):
     }
 
 
-def verify_freeze(path, root, config, rows, context):
+def verify_freeze(path, root, config, rows, context, *, config_data=None):
     path = Path(path).resolve()
     LocalStorage(path.parent)
     data = path.read_bytes()
     frozen = json.loads(data.decode("utf-8"), object_pairs_hook=unique_json_keys)
-    if build_freeze(root, config, rows, context, frozen["previous"]) != frozen:
+    if build_freeze(root, config, rows, context, frozen["previous"], config_data=config_data) != frozen:
         raise ValueError("Cambió el corpus, la configuración, el historial o el código congelado.")
     return hashlib.sha256(data).hexdigest()
