@@ -485,6 +485,19 @@ def test_ocr_checks_invalid_annotations_before_deduplicating(audit, change):
             audit(ordering, config)
 
 
+def test_ocr_rejects_conflicting_values_for_one_field_and_box(audit):
+    a = ScreenFrame(1, 16, 8, bytes(16 * 8 * 3))
+    b = ScreenFrame(2, 16, 8, b"\xff" * (16 * 8 * 3))
+    rows = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True) for frame in (a, b)]
+    field = {"field": "nivel", "min": 1, "max": 100, "expected": 7, "box": [0, 0, 8, 8]}
+    other = field | {"expected": 8}
+    annotations = {a.sha256: {"numeric": [field, field]}, b.sha256: {"numeric": [other]}}
+    assert audit(rows, {"annotations": annotations})["ocr"]["nivel"]["samples"] == 2
+    annotations[a.sha256]["numeric"][1] = other | {"instance": "alternativa"}
+    with pytest.raises(ValueError, match="Valores OCR contradictorios.*nivel.*fotograma 1"):
+        audit(rows, {"annotations": annotations})
+
+
 def test_equal_current_and_maximum_pp_are_separate_but_repeated_frames_are_not(audit):
     from validate_phase2 import localized_value
     from pokemonailab.visual_entities import Box

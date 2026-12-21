@@ -76,6 +76,7 @@ def entity_annotations(frame, spec):
 def unseen_ocr(row, spec, kind, seen):
     """Valida las referencias y cuenta una lectura por valor y campo en cada secuencia."""
     allowed = NUMERIC_FIELDS if kind == "numeric" else TEXT_FIELDS
+    values_by_box = {}
     for item in spec.get(kind, []):
         field, value = item["field"], item["expected"]
         if field not in allowed:
@@ -85,7 +86,10 @@ def unseen_ocr(row, spec, kind, seen):
                 raise ValueError(f"Valor de referencia inválido: {field}.")
         elif not isinstance(value, str) or not value.strip():
             raise ValueError(f"Texto de referencia vacío o inválido: {field}.")
-        instance = item.get("instance", tuple(item.get("box", ())))
+        box = tuple(item.get("box", ()))
+        if box and values_by_box.setdefault((field, box), value) != value:
+            raise ValueError(f"Valores OCR contradictorios para {field} en el fotograma {row.frame.frame_number}.")
+        instance = item.get("instance", box)
         key = (row.session, row.sequence, kind, field, instance, value)
         if key not in seen:
             seen.add(key)
