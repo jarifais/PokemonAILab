@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, PyBoyEmulator
+from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, PyBoyEmulator, ScreenFrame
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_entities import Box
@@ -56,6 +56,56 @@ def match_plan_captures(steps, frames, *, start_frame=0):
         previous = number
     if not indices:
         raise ValueError("Se requiere al menos una captura.")
+    return indices
+
+
+def _read_final_rgb(source, number, name, digest):
+    path = source / f"{number}.rgb"
+    if name != path.name or path.is_symlink() or not path.is_file():
+        raise ValueError("El archivo de la captura final debe ser local y corresponder a su fotograma.")
+    rgb_size = 160 * 144 * 3
+    with path.open("rb") as stream:
+        rgb = stream.read(rgb_size + 1)
+    if len(rgb) != rgb_size or hashlib.sha256(rgb).hexdigest() != digest:
+        raise ValueError("La imagen de la captura final no coincide con el manifiesto.")
+    return rgb
+
+
+def check_boot_captures(directory, reference_steps, *, rom_sha256):
+    """Coteja todas las capturas finales de una sesión iniciada sin checkpoint."""
+    source = LocalStorage(directory).root
+    plan = source / "session.json"
+    manifest = source / "captures.jsonl"
+    if plan.is_symlink() or manifest.is_symlink():
+        raise ValueError("El plan y el manifiesto deben ser locales a la sesión.")
+    session = json.loads(plan.read_bytes())
+    if session.get("checkpoint_sha256") is not None or session.get("rom_sha256") != rom_sha256:
+        raise ValueError("El origen de la sesión no coincide con la referencia de arranque.")
+    steps = session["steps"]
+    if len(steps) != len(reference_steps) or any(
+        recorded != {key: value for key, value in reference.items()
+                     if key != "sha256" or "sha256" in recorded}
+        for recorded, reference in zip(steps, reference_steps)
+    ):
+        raise ValueError("El plan original no coincide con el plan de referencia.")
+
+    frames = []
+    previous = 0
+    with manifest.open(encoding="utf-8") as entries:
+        for line in entries:
+            event = json.loads(line)
+            number = event["fotograma"]
+            is_context = event.get("context_only", False)
+            if (type(number) is not int or number <= previous or type(is_context) is not bool
+                    or event.get("sesion") != source.name):
+                raise ValueError("El manifiesto contiene una captura fuera de orden o de otra sesión.")
+            previous = number
+            if not is_context:
+                rgb = _read_final_rgb(source, number, event["archivo"], event["sha256"])
+                frames.append(ScreenFrame(number, 160, 144, rgb))
+    indices = match_plan_captures(reference_steps, frames)
+    if indices != list(capture_schedule(reference_steps)):
+        raise ValueError("El manifiesto no contiene todas las capturas finales previstas.")
     return indices
 
 
@@ -295,15 +345,8 @@ class ReplayEvidence:
         final_frames = final_files.keys()
         if not final_frames <= expected_final <= final_frames | unclassified_frames:
             raise ValueError("Las capturas finales del manifiesto no coinciden con los pasos del plan.")
-        rgb_size = 160 * 144 * 3
         for number, name in final_files.items():
-            path = source / f"{number}.rgb"
-            if name != path.name or path.is_symlink() or not path.is_file():
-                raise ValueError("El archivo de la captura final debe ser local y corresponder a su fotograma.")
-            with path.open("rb") as stream:
-                rgb = stream.read(rgb_size + 1)
-            if len(rgb) != rgb_size or hashlib.sha256(rgb).hexdigest() != wanted[number]:
-                raise ValueError("La imagen de la captura final no coincide con el manifiesto.")
+            _read_final_rgb(source, number, name, wanted[number])
         if controls and metadata.get("mode") != EmulatorMode.LABORATORY.value:
             raise ValueError("Los controles A requieren una sesión de laboratorio.")
         spacing = metadata.get("control_context_step")
@@ -385,14 +428,31 @@ def uniform_rgb(frame):
     return frame.rgb == color * (frame.width * frame.height)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Verifica controles A sin añadir etiquetas al corpus.")
-    parser.add_argument("session", type=Path, help="Directorio privado de la sesión de laboratorio.")
-    parser.add_argument("--checkpoint", type=Path, required=True, help="Estado inicial de esa sesión.")
+def main():
+    parser = argparse.ArgumentParser(description="Coteja capturas o reproduce controles A de una sesión privada.")
+    parser.add_argument("session", type=Path, help="Directorio privado de la sesión.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--checkpoint", type=Path, help="Estado inicial de la reproducción de laboratorio.")
+    mode.add_argument("--check-boot-captures", type=Path, metavar="PLAN",
+                      help="Plan con huellas RGB para cotejar una sesión desde el arranque.")
+    parser.add_argument("--rom-sha256", help="Huella de la ROM documentada en la sesión de arranque.")
     parser.add_argument("--region", type=int, nargs=4, action="append", default=[],
                         metavar=("X", "Y", "ANCHO", "ALTO"),
                         help="Compara píxeles con y sin A dentro de esta caja. Se puede repetir.")
     args = parser.parse_args()
+    if args.check_boot_captures is not None:
+        if not args.rom_sha256 or args.region:
+            parser.error("El cotejo desde el arranque requiere --rom-sha256 y no acepta --region.")
+        steps = json.loads(args.check_boot_captures.read_bytes())
+        indices = check_boot_captures(args.session, steps, rom_sha256=args.rom_sha256)
+        print(json.dumps({"capturas_cotejadas": len(indices), "indices_de_paso": indices}))
+        return
+    if args.rom_sha256:
+        parser.error("--rom-sha256 se usa con --check-boot-captures.")
     regions = [Box(*coords) for coords in args.region]
     _, _, report = ReplayEvidence.replay_session(args.session, args.checkpoint, regions=regions)
     print(json.dumps(report))
+
+
+if __name__ == "__main__":
+    main()

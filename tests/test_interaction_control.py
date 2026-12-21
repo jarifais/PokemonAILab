@@ -29,6 +29,51 @@ def recorder(monkeypatch, tmp_path):
     return record_vision, run
 
 
+@pytest.mark.integration
+def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, monkeypatch, capsys):
+    module, run = recorder
+    import phase2_replay
+
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb")
+    steps = [{"espera": 4, "captura": True},
+             {"boton": "up", "pulsacion": 2, "espera": 2, "captura": True}]
+    with PyBoyEmulator(rom, mode=EmulatorMode.HUMAN) as emulator:
+        digest = emulator.rom_sha256
+        first = emulator.step(4)
+        emulator.press(Button.UP, 2)
+        last = emulator.step(2)
+    monkeypatch.setattr(module, "locate_red", lambda *_: SimpleNamespace(path=rom, sha256=digest))
+    run(steps, "--context-step", "2")
+    session = Path(capsys.readouterr().out.strip())
+    reference = [dict(step, sha256=frame.sha256) for step, frame in zip(steps, (first, last), strict=True)]
+    plan = tmp_path / "reference.json"
+    plan.write_text(json.dumps(reference), encoding="utf-8")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("El cotejo documental no debe acceder a la ROM.")
+
+    monkeypatch.setattr(phase2_replay, "locate_red", forbidden)
+    monkeypatch.setattr(phase2_replay, "PyBoyEmulator", forbidden)
+    monkeypatch.setattr(sys, "argv", ["phase2_replay.py", str(session), "--check-boot-captures",
+                                     str(plan), "--rom-sha256", digest])
+    phase2_replay.main()
+    assert json.loads(capsys.readouterr().out) == {"capturas_cotejadas": 2, "indices_de_paso": [0, 1]}
+    with pytest.raises(ValueError, match="origen"):
+        phase2_replay.check_boot_captures(session, reference, rom_sha256="0" * 64)
+    with pytest.raises(ValueError, match="plan original"):
+        phase2_replay.check_boot_captures(session, [dict(reference[0], espera=3), reference[1]], rom_sha256=digest)
+
+    manifest = session / "captures.jsonl"
+    records = manifest.read_text(encoding="utf-8").splitlines()
+    assert json.loads(records[0])["context_only"] is True
+    manifest.write_text("\n".join(records[:-1]), encoding="utf-8")
+    with pytest.raises(ValueError, match="todas las capturas finales"):
+        phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
+    manifest.write_text("\n".join([*records[:-2], records[-1], records[-2]]), encoding="utf-8")
+    with pytest.raises(ValueError, match="fuera de orden"):
+        phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
+
+
 def test_match_plan_captures_keeps_repeated_pixels_at_distinct_steps(recorder):
     from phase2_replay import capture_schedule, match_plan_captures
 
