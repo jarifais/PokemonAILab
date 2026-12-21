@@ -49,6 +49,25 @@ def test_corpus_rejects_two_images_at_same_time_in_one_sequence(tmp_path):
         read_corpus(tmp_path)
 
 
+def test_context_rejects_repeated_entry_for_scored_frame(tmp_path):
+    root = tmp_path / "reserved"
+    rows = make_corpus(root, graphics(1))
+    frame = rows[0].frame
+    directory = root / "context"
+    directory.mkdir()
+    (directory / "first.rgb").write_bytes(frame.rgb)
+    (directory / "second.rgb").write_bytes(frame.rgb)
+    entry = dict(sesion=rows[0].session, secuencia=rows[0].sequence,
+                 fotograma=frame.frame_number, sha256=frame.sha256, archivo="first.rgb")
+    manifest = directory / "manifest.jsonl"
+    line = json.dumps(entry) + "\n"
+    manifest.write_text(line, encoding="utf-8")
+    assert read_context(root, rows) == {}
+    manifest.write_text(line + json.dumps(dict(entry, archivo="second.rgb")) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="contexto duplicado.*línea 2"):
+        read_context(root, rows)
+
+
 def test_common_interface_does_not_override_or_duplicate_provenance(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from phase2_freeze import build_freeze

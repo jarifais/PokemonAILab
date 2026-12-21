@@ -23,13 +23,18 @@ def read_context(root: Path, test):
         if row.sequence is not None:
             scored[sequence_key(row)][row.frame.frame_number] = row.frame.sha256
     result = defaultdict(dict)
+    seen = set()
     with manifest.open(encoding="utf-8") as file:
-        for line in file:
+        for line_number, line in enumerate(file, 1):
             row = json.loads(line)
             key = row["sesion"], row["secuencia"]
             number = row["fotograma"]
             if key not in scored or type(number) is not int or not 0 <= number <= max(scored[key]):
                 raise ValueError("Contexto fuera de una secuencia de prueba o posterior a ella.")
+            entry = (key, number)
+            if entry in seen:
+                raise ValueError(f"Fotograma de contexto duplicado dentro de la secuencia (línea {line_number}).")
+            seen.add(entry)
             path = directory / row["archivo"]
             if path.resolve().parent != directory or path.suffix != ".rgb" or path.is_symlink():
                 raise ValueError("Archivo de contexto fuera del directorio privado.")
@@ -40,8 +45,6 @@ def read_context(root: Path, test):
                 if frame.sha256 != scored[key][number]:
                     raise ValueError("El contexto no reproduce el fotograma anotado.")
                 continue  # La observación anotada se procesa exactamente una vez.
-            if number in result[key]:
-                raise ValueError("Fotograma de contexto duplicado dentro de la secuencia.")
             result[key][number] = frame
     return result
 
