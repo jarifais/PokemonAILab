@@ -14,7 +14,9 @@ def sequence_key(sample):
 def read_context(root: Path, test):
     directory = root / "context"
     manifest = directory / "manifest.jsonl"
-    if not manifest.exists():
+    try:
+        manifest.stat()
+    except FileNotFoundError:
         return {}
     if directory.resolve() != directory or manifest.is_symlink():
         raise ValueError("El contexto debe quedar dentro del corpus privado.")

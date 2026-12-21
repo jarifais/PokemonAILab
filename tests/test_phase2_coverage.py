@@ -18,7 +18,7 @@ def audit(monkeypatch):
 
 
 @pytest.mark.parametrize("failure", [
-    None, "manifest", "config", "context", "glyph_from_test", "glyph_missing",
+    None, "manifest", "config", "context", "context_denied", "glyph_from_test", "glyph_missing",
     "glyph_outside", "glyph_size", "glyph_label",
 ])
 def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, monkeypatch, capsys, failure):
@@ -50,6 +50,16 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
         (directory / "0.rgb").write_bytes(frame.rgb)
         line = json.dumps(dict(sesion="a", secuencia="s1", fotograma=0, archivo="0.rgb", sha256=frame.sha256))
         (directory / "manifest.jsonl").write_text((line + "\n") * 2, encoding="utf-8")
+    if failure == "context_denied":
+        context_manifest = tmp_path / "context" / "manifest.jsonl"
+        original_stat = Path.stat
+
+        def stat(path, *args, **kwargs):
+            if path == context_manifest:
+                raise PermissionError("Acceso denegado al manifiesto de contexto")
+            return original_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", stat)
     monkeypatch.setenv("POKEMONAILAB_HOME", str(tmp_path))
     monkeypatch.setattr(validator.sys, "argv", ["validate_phase2.py", str(tmp_path), str(config), "--coverage-only"])
     monkeypatch.setattr(validator, "read_corpus", read)
@@ -63,6 +73,8 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
     assert ("evaluation_error" in report) == (failure is not None)
     if failure == "context":
         assert "contexto duplicado" in report["evaluation_error"]
+    if failure == "context_denied":
+        assert "Acceso denegado al manifiesto de contexto" in report["evaluation_error"]
     if failure in ("glyph_from_test", "glyph_missing"):
         assert "glyphs[0]" in report["evaluation_error"] and "entrenamiento" in report["evaluation_error"]
     if failure in ("glyph_outside", "glyph_size", "glyph_label"):
