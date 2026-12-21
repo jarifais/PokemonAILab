@@ -309,19 +309,30 @@ def coverage_matrix(corpus, config):
 
 
 def check_training_references(config, corpus):
-    """Comprueba la procedencia de las referencias declaradas sin construir el lector."""
-    training = {row.frame.sha256 for row in corpus if row.split == "entrenamiento"}
+    """Comprueba la procedencia y las cajas sin construir el lector."""
+    training = {row.frame.sha256: row.frame for row in corpus if row.split == "entrenamiento"}
 
-    def check(label, spec):
+    def check(label, spec, *, glyph=False):
         if not isinstance(spec, dict) or not isinstance(spec.get("sha256"), str) or spec["sha256"] not in training:
             raise ValueError(f"{label} debe referirse a un fotograma de entrenamiento del corpus.")
+        coords = spec.get("box")
+        if not isinstance(coords, (list, tuple)) or len(coords) != 4 or any(type(n) is not int for n in coords):
+            raise ValueError(f"{label} requiere una caja de cuatro coordenadas enteras.")
+        x, y, width, height = coords
+        frame = training[spec["sha256"]]
+        if x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > frame.width or y + height > frame.height:
+            raise ValueError(f"{label} tiene una caja vacía o fuera del fotograma de entrenamiento.")
+        if glyph:
+            character = spec.get("character")
+            if not isinstance(character, str) or len(character) != 1 or (width, height) != (8, 8):
+                raise ValueError(f"{label} requiere un solo carácter y una caja de 8 × 8.")
 
     for label in ("window", "battle_intro"):
         if config.get(label) is not None:
             check(label, config[label])
     for label in ("templates", "glyphs", "terrain", "sprite_background"):
         for index, spec in enumerate(config.get(label, [])):
-            check(f"{label}[{index}]", spec)
+            check(f"{label}[{index}]", spec, glyph=label == "glyphs")
 
 
 def build_reader(config, training):

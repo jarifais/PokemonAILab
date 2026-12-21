@@ -17,7 +17,10 @@ def audit(monkeypatch):
     return coverage_matrix
 
 
-@pytest.mark.parametrize("failure", [None, "manifest", "config", "context", "glyph_from_test", "glyph_missing"])
+@pytest.mark.parametrize("failure", [
+    None, "manifest", "config", "context", "glyph_from_test", "glyph_missing",
+    "glyph_outside", "glyph_size", "glyph_label",
+])
 def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, monkeypatch, capsys, failure):
     import validate_phase2 as validator
 
@@ -25,7 +28,7 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
         pytest.fail("El recuento debe limitarse a la comprobación de archivos y etiquetas.")
 
     frame = ScreenFrame(1, 1, 1, bytes(3))
-    training = ScreenFrame(1, 1, 1, b"\xff\xff\xff")
+    training = ScreenFrame(1, 160, 144, b"\xff" * (160 * 144 * 3))
 
     def read(_):
         if failure == "manifest":
@@ -37,7 +40,8 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
 
     config = tmp_path / "config.json"
     glyph_sha = {"glyph_from_test": frame.sha256, "glyph_missing": "0" * 64}.get(failure, training.sha256)
-    spec = {"glyphs": [{"character": "7", "sha256": glyph_sha, "box": [0, 0, 1, 1]}]}
+    box = {"glyph_outside": [156, 0, 8, 8], "glyph_size": [0, 0, 7, 8]}.get(failure, [152, 136, 8, 8])
+    spec = {"glyphs": [{"character": "77" if failure == "glyph_label" else "7", "sha256": glyph_sha, "box": box}]}
     config.write_text("{" if failure == "config" else json.dumps(spec), encoding="utf-8")
     if failure == "context":
         directory = tmp_path / "context"
@@ -61,6 +65,8 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
         assert "contexto duplicado" in report["evaluation_error"]
     if failure in ("glyph_from_test", "glyph_missing"):
         assert "glyphs[0]" in report["evaluation_error"] and "entrenamiento" in report["evaluation_error"]
+    if failure in ("glyph_outside", "glyph_size", "glyph_label"):
+        assert "glyphs[0]" in report["evaluation_error"]
     assert "human_isolation" not in report and "regression" not in report
 
 
