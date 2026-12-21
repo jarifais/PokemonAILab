@@ -371,6 +371,22 @@ class ReplayEvidence:
         final_frames = final_files.keys()
         if not final_frames <= expected_final <= final_frames | unclassified_frames:
             raise ValueError("Las capturas finales del manifiesto no coinciden con los pasos del plan.")
+        expected_controls = set()
+        control_frames = 0
+        for index, step in enumerate(steps):
+            requested = step.get("control_a", False)
+            if type(requested) is not bool:
+                raise ValueError("La marca de control A del plan debe ser booleana.")
+            if requested:
+                button, hold, wait = _step_timing(step)
+                if button is not Button.A or index not in schedule:
+                    raise ValueError("El control A exige una pulsación A con captura.")
+                expected_controls.add(schedule[index])
+                control_frames += hold + 1 + wait
+        if expected_controls != controls.keys():
+            raise ValueError("Cada control A debe corresponder al fotograma final de su paso.")
+        if control_frames != extra:
+            raise ValueError("La duración declarada de los controles A no coincide con los pasos del plan.")
         for number, name in final_files.items():
             _read_final_rgb(source, number, name, wanted[number])
         if controls and metadata.get("mode") != EmulatorMode.LABORATORY.value:
@@ -395,14 +411,9 @@ class ReplayEvidence:
                 requested = step.get("control_a", False)
                 expected_regions = control_regions(step)
                 event = controls.pop(stop, None)
-                if type(requested) is not bool or requested != (event is not None):
+                if requested != (event is not None):
                     raise ValueError("El control A no corresponde al paso declarado.")
                 if requested:
-                    if button is not Button.A or step.get("captura") is not True:
-                        raise ValueError("El control A exige una pulsación A con captura.")
-                    extra -= hold + 1 + wait
-                    if extra < 0:
-                        raise ValueError("El control A excede la duración declarada.")
                     interval = spacing
                     if "control_context_step" not in metadata:
                         # Las sesiones antiguas solo permiten inferir el intervalo.
@@ -437,8 +448,8 @@ class ReplayEvidence:
                         counts["despues"] = region_changes(frame, idle[2].rgb, regions)
                     summary["difieren_durante"] += event["control_a"]["difiere_durante"]
                     summary["difieren_despues"] += event["control_a"]["difiere_despues"]
-            if controls or extra:
-                raise ValueError("Hay controles A o fotogramas de control sin justificar.")
+            if controls:
+                raise ValueError("Hay controles A sin justificar.")
             if next_frame is not None or emulator.frame_number != end:
                 raise ValueError("La reproducción no cubre todas las capturas.")
         fingerprint = {

@@ -590,17 +590,23 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
         manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
         with pytest.raises(ValueError, match="control A"):
             replay()
-    rows = list(map(json.loads, records.splitlines()))
-    del rows[0]["control_a"]
-    manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-    with pytest.raises(ValueError, match="control A"):
-        replay()
-    manifest.write_bytes(records)
-    metadata = json.loads(plan)
-    metadata["control_frames"] -= 1
-    session.write_text(json.dumps(metadata), encoding="utf-8")
-    with pytest.raises(ValueError, match="duración"):
-        replay()
+    def forbidden(*args):
+        pytest.fail("Los controles incoherentes deben rechazarse antes de abrir la ROM.")
+
+    with monkeypatch.context() as preflight:
+        preflight.setattr(phase2_replay, "locate_red", forbidden)
+        rows = list(map(json.loads, records.splitlines()))
+        del rows[0]["control_a"]
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        with pytest.raises(ValueError, match="control A"):
+            replay()
+        manifest.write_bytes(records)
+        for offset in (-1, 1):
+            metadata = json.loads(plan)
+            metadata["control_frames"] += offset
+            session.write_text(json.dumps(metadata), encoding="utf-8")
+            with pytest.raises(ValueError, match="duración"):
+                replay()
     metadata = json.loads(plan)
     metadata["steps"][1]["sha256"] = "0" * 64
     session.write_text(json.dumps(metadata), encoding="utf-8")
