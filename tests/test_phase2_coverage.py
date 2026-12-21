@@ -153,6 +153,15 @@ def test_human_isolation_checks_allowed_and_forbidden_operations(audit, tmp_path
             validator.human_isolation(tmp_path)
 
 
+@pytest.mark.parametrize("scope", ["npc", 1, None, {"npc": True}, ["npc", "desconocida"]])
+def test_coverage_rejects_malformed_entity_review_scope(audit, scope):
+    frame = ScreenFrame(7, 1, 1, bytes(3))
+    row = VisualSample(Scene.MAP, "prueba", "a", "ciudad", frame, "s1", True)
+    config = {"annotations": {frame.sha256: {"exhaustive_entities": scope}}}
+    with pytest.raises(ValueError, match="exhaustive_entities.*fotograma 7"):
+        audit([row], config)
+
+
 def test_coverage_counts_only_reviewed_and_exhaustive_labels(audit):
     frame = ScreenFrame(1, 1, 1, b"\0\0\0")
     other = ScreenFrame(1, 1, 1, b"\xff\xff\xff")

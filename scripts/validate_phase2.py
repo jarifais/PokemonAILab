@@ -45,10 +45,15 @@ def entity_annotations(frame, spec):
     coverage = spec.get("exhaustive_entities", False)
     if coverage is True:
         scope = set(Entity)
-    elif isinstance(coverage, list):
-        scope = {Entity(label) for label in coverage}
-    else:
+    elif coverage is False:
         return set(), []
+    elif isinstance(coverage, list):
+        try:
+            scope = {Entity(label) for label in coverage}
+        except ValueError as error:
+            raise ValueError(f"exhaustive_entities contiene una categoría inválida en el fotograma {frame.frame_number}.") from error
+    else:
+        raise ValueError(f"exhaustive_entities debe ser un booleano o una lista en el fotograma {frame.frame_number}.")
 
     items = spec.get("entities", [])
     if not isinstance(items, list):
