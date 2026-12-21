@@ -74,10 +74,19 @@ def entity_annotations(frame, spec):
 
 
 def unseen_ocr(row, spec, kind, seen):
-    """Cuenta una lectura por valor y campo dentro de la misma secuencia."""
+    """Valida las referencias y cuenta una lectura por valor y campo en cada secuencia."""
+    allowed = NUMERIC_FIELDS if kind == "numeric" else TEXT_FIELDS
     for item in spec.get(kind, []):
+        field, value = item["field"], item["expected"]
+        if field not in allowed:
+            raise ValueError(f"Campo OCR incompatible con {kind}: {field}.")
+        if kind == "numeric":
+            if type(value) is not int or not item["min"] <= value <= item["max"]:
+                raise ValueError(f"Valor de referencia inválido: {field}.")
+        elif not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Texto de referencia vacío o inválido: {field}.")
         instance = item.get("instance", tuple(item.get("box", ())))
-        key = (row.session, row.sequence, kind, item["field"], instance, item["expected"])
+        key = (row.session, row.sequence, kind, field, instance, value)
         if key not in seen:
             seen.add(key)
             yield item
@@ -229,16 +238,9 @@ def coverage_matrix(corpus, config):
                 if key:
                     entity["sequences"].add(key)
                     positives_by_sequence[label][key] += count
-        for kind, allowed in (("numeric", NUMERIC_FIELDS), ("text", TEXT_FIELDS)):
+        for kind in ("numeric", "text"):
             for item in unseen_ocr(row, spec, kind, seen_ocr):
                 field = item["field"]
-                if field not in allowed:
-                    raise ValueError(f"Campo OCR incompatible con {kind}: {field}.")
-                if kind == "numeric" and (type(item["expected"]) is not int
-                                          or not item["min"] <= item["expected"] <= item["max"]):
-                    raise ValueError(f"Valor de referencia inválido: {field}.")
-                if kind == "text" and (not isinstance(item["expected"], str) or not item["expected"].strip()):
-                    raise ValueError(f"Texto de referencia vacío o inválido: {field}.")
                 ocr[field]["samples"] += 1
                 characters = Counter(str(item["expected"]))
                 # Distinguir repeticiones dentro de una lectura de ejemplos en otras secuencias.

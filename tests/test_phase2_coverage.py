@@ -470,6 +470,21 @@ def test_ocr_repeated_field_does_not_inflate_coverage(audit):
     assert audit(frames, config)["ocr"]["nivel"]["samples"] == 1
 
 
+@pytest.mark.parametrize("change", [{"expected": True}, {"min": 2}])
+def test_ocr_checks_invalid_annotations_before_deduplicating(audit, change):
+    a = ScreenFrame(1, 8, 8, bytes(8 * 8 * 3))
+    b = ScreenFrame(2, 8, 8, b"\xff" * (8 * 8 * 3))
+    rows = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True) for frame in (a, b)]
+    field = {"field": "nivel", "min": 1, "max": 100, "expected": 1, "box": [0, 0, 8, 8]}
+    config = {"annotations": {
+        a.sha256: {"numeric": [field]},
+        b.sha256: {"numeric": [field | change]},
+    }}
+    for ordering in (rows, rows[::-1]):
+        with pytest.raises(ValueError, match="Valor de referencia inválido"):
+            audit(ordering, config)
+
+
 def test_equal_current_and_maximum_pp_are_separate_but_repeated_frames_are_not(audit):
     from validate_phase2 import localized_value
     from pokemonailab.visual_entities import Box
