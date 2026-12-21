@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pokemonailab.emulators import Button, EmulatorMode, ModeError, PyBoyEmulator
+from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, ModeError, PyBoyEmulator
 from pokemonailab.perception import Scene
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
@@ -612,20 +612,26 @@ def human_isolation(storage):
     rom = locate_red(storage, SPANISH_RED)
     with PyBoyEmulator(rom.path, mode=EmulatorMode.HUMAN, expected_rom_sha256=rom.sha256) as emulator:
         initial = emulator.step(1)
-        pressed = emulator.press(Button.B, 1)
         if (initial.width, initial.height, initial.frame_number) != (160, 144, 1):
-            return False
+            raise ValueError("La pantalla inicial del modo humano devolvió dimensiones o numeración incorrectas.")
+        pressed = emulator.press(Button.B, 1)
         if (pressed.width, pressed.height, pressed.frame_number) != (160, 144, 2):
-            return False
-        for operation in (lambda: emulator.read_memory(0xD363, 1),
-                          lambda: emulator.read_memory(0x8000, 1),
-                          lambda: emulator.read_memory(0xFE00, 1),
-                          emulator.save_checkpoint, lambda: emulator.restore_checkpoint(None)):
+            raise ValueError("La pulsación de B en modo humano devolvió dimensiones o numeración incorrectas.")
+        empty_checkpoint = Checkpoint(emulator.backend, emulator.backend_version, rom.sha256, 0, b"")
+        for name, operation in (
+            ("leer RAM", lambda: emulator.read_memory(0xD363, 1)),
+            ("leer VRAM", lambda: emulator.read_memory(0x8000, 1)),
+            ("leer OAM", lambda: emulator.read_memory(0xFE00, 1)),
+            ("guardar un checkpoint", emulator.save_checkpoint),
+            ("restaurar un checkpoint", lambda: emulator.restore_checkpoint(empty_checkpoint)),
+        ):
             try:
                 operation()
             except ModeError:
                 continue
-            return False
+            except (ValueError, RuntimeError) as error:
+                raise ValueError(f"El modo humano falló al intentar {name} sin devolver ModeError.") from error
+            raise ValueError(f"El modo humano permitió {name}.")
     return True
 
 

@@ -112,8 +112,12 @@ def test_failed_freeze_stops_before_emulation_and_regressions(audit, tmp_path, m
     assert not freeze.exists()
 
 
-@pytest.mark.parametrize("fault", [None, "vram", "oam", "button", "screen"])
-def test_human_isolation_checks_allowed_and_forbidden_operations(audit, tmp_path, monkeypatch, fault):
+@pytest.mark.parametrize(("fault", "diagnostic"), [
+    (None, None), ("vram", "VRAM"), ("oam", "OAM"),
+    ("button", "pulsación de B"), ("screen", "pantalla inicial"),
+    ("restore", "restaurar un checkpoint"),
+])
+def test_human_isolation_checks_allowed_and_forbidden_operations(audit, tmp_path, monkeypatch, fault, diagnostic):
     import hashlib
     from types import SimpleNamespace
 
@@ -137,8 +141,16 @@ def test_human_isolation_checks_allowed_and_forbidden_operations(audit, tmp_path
         monkeypatch.setattr(validator.PyBoyEmulator, "press", lambda emulator, *_: emulator.capture_screen())
     if fault == "screen":
         monkeypatch.setattr(validator.PyBoyEmulator, "step", lambda *_: ScreenFrame(1, 1, 1, bytes(3)))
+    if fault == "restore":
+        def validate_before_mode_check(*_):
+            raise ValueError("Checkpoint vacío")
 
-    assert validator.human_isolation(tmp_path) is (fault is None)
+        monkeypatch.setattr(validator.PyBoyEmulator, "restore_checkpoint", validate_before_mode_check)
+    if diagnostic is None:
+        assert validator.human_isolation(tmp_path) is True
+    else:
+        with pytest.raises(ValueError, match=diagnostic):
+            validator.human_isolation(tmp_path)
 
 
 def test_coverage_counts_only_reviewed_and_exhaustive_labels(audit):
