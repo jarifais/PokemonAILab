@@ -18,13 +18,20 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def optional_digest(path):
+    try:
+        return digest(path)
+    except FileNotFoundError:
+        return None
+
+
 def snapshot(root, rows, context):
     context_manifest = root / "context" / "manifest.jsonl"
     replay_manifest = root / "replays.json"
     return {
         "manifest": digest(root / "manifest.jsonl"),
-        "context_manifest": digest(context_manifest) if context_manifest.exists() else None,
-        "replay_manifest": digest(replay_manifest) if replay_manifest.exists() else None,
+        "context_manifest": optional_digest(context_manifest),
+        "replay_manifest": optional_digest(replay_manifest),
         "frames": [row.frame.sha256 for row in rows],
         "context_frames": [frame.sha256 for key in sorted(context)
                            for _, frame in sorted(context[key].items())],

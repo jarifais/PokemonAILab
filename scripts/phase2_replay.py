@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from stat import S_ISLNK
 
 import numpy as np
 
@@ -251,14 +252,17 @@ class ReplayEvidence:
         self.entries = {}
         self.verified = {}
         self.fingerprints = {}
-        if manifest.exists():
-            if manifest.is_symlink():
-                raise ValueError("El manifiesto de reproducción debe ser local al corpus.")
-            for entry in json.loads(manifest.read_text(encoding="utf-8-sig")):
-                key = (entry["sesion"], entry["secuencia"])
-                if key in self.entries:
-                    raise ValueError("Reproducción duplicada para una secuencia.")
-                self.entries[key] = entry
+        try:
+            metadata = manifest.lstat()
+        except FileNotFoundError:
+            return
+        if S_ISLNK(metadata.st_mode):
+            raise ValueError("El manifiesto de reproducción debe ser local al corpus.")
+        for entry in json.loads(manifest.read_text(encoding="utf-8-sig")):
+            key = (entry["sesion"], entry["secuencia"])
+            if key in self.entries:
+                raise ValueError("Reproducción duplicada para una secuencia.")
+            self.entries[key] = entry
 
     def covers(self, key, frame):
         if key not in self.entries:

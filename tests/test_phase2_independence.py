@@ -68,6 +68,38 @@ def test_context_rejects_repeated_entry_for_scored_frame(tmp_path):
         read_context(root, rows)
 
 
+@pytest.mark.parametrize(("stage", "relative"), [
+    ("replay", "replays.json"),
+    ("snapshot", "replays.json"),
+    ("snapshot", "context/manifest.jsonl"),
+])
+def test_optional_freeze_manifests_propagate_access_errors(tmp_path, monkeypatch, stage, relative):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from phase2_freeze import snapshot
+    from phase2_replay import ReplayEvidence
+
+    root = tmp_path / "reserved"
+    rows = make_corpus(root, graphics(1))
+    denied = root / relative
+
+    def deny_access(method):
+        def guarded(path, *args, **kwargs):
+            if path == denied:
+                raise PermissionError("Acceso denegado al manifiesto")
+            return method(path, *args, **kwargs)
+
+        return guarded
+
+    monkeypatch.setattr(Path, "stat", deny_access(Path.stat))
+    monkeypatch.setattr(Path, "lstat", deny_access(Path.lstat))
+    monkeypatch.setattr(Path, "read_bytes", deny_access(Path.read_bytes))
+    with pytest.raises(PermissionError, match="Acceso denegado al manifiesto"):
+        if stage == "replay":
+            ReplayEvidence(root, rows)
+        else:
+            snapshot(root, rows, {})
+
+
 def test_common_interface_does_not_override_or_duplicate_provenance(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from phase2_freeze import build_freeze
