@@ -160,25 +160,33 @@ def test_positive_and_negative_minimums_cannot_hide_partial_review(audit, monkey
         assert coverage["entities"][omitted]["pending_by_scene_location"] == {Scene.MAP: {"sin-localizar": 1}}
 
 
-def test_numeric_ocr_failures_identify_frame_and_region(audit, monkeypatch):
+def test_ocr_failures_identify_frame_and_region(audit, monkeypatch):
     from types import SimpleNamespace
     import validate_phase2 as validator
     from pokemonailab.visual_entities import Box
 
-    frame = ScreenFrame(7, 24, 8, bytes(24 * 8 * 3))
+    frame = ScreenFrame(7, 24, 16, bytes(24 * 16 * 3))
     row = VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True)
     labels = [dict(field="pp", expected=8, min=0, max=99, box=[x, 0, 8, 8]) for x in (0, 8, 16)]
+    texts = [dict(field="dialogo", expected="A", box=[x, 8, 8, 8]) for x in (0, 8, 16)]
     state = SimpleNamespace(entities=[], scene=SimpleNamespace(scene=Scene.MENU),
+                            located_text=[SimpleNamespace(name="dialogo", box=Box(0, 8, 8, 8), value="A"),
+                                          SimpleNamespace(name="dialogo", box=Box(16, 8, 8, 8), value="B")],
                             numeric=[SimpleNamespace(name="pp", box=Box(0, 0, 8, 8), value=8),
                                      SimpleNamespace(name="pp", box=Box(16, 0, 8, 8), value=9)])
     reader = SimpleNamespace(model=SimpleNamespace(reset=lambda: None, max_gap=32), observe=lambda _: state)
     monkeypatch.setattr(validator, "build_reader", lambda *_: reader)
-    report = validator.evaluate([row], {"annotations": {frame.sha256: {"numeric": labels}}})["ocr"]
+    report = validator.evaluate([row], {"annotations": {frame.sha256: {"numeric": labels, "text": texts}}})["ocr"]
     assert report["numeric_accuracy"] == 1 / 3
     assert report["numeric_abstentions"] == report["numeric_incorrect"] == 1
     assert report["numeric_failures"] == [
         {"session": "a", "sequence": "s1", "frame": 7, "field": "pp", "box": [8, 0, 8, 8], "reason": "abstention"},
         {"session": "a", "sequence": "s1", "frame": 7, "field": "pp", "box": [16, 0, 8, 8], "reason": "incorrect"},
+    ]
+    assert report["character_error_rate"] == report["word_error_rate"] == 2 / 3
+    assert report["text_failures"] == [
+        {"session": "a", "sequence": "s1", "frame": 7, "field": "dialogo", "box": [8, 8, 8, 8], "reason": "abstention"},
+        {"session": "a", "sequence": "s1", "frame": 7, "field": "dialogo", "box": [16, 8, 8, 8], "reason": "incorrect"},
     ]
 
 

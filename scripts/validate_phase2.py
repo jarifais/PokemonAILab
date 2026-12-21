@@ -416,6 +416,14 @@ def localized_value(readings, item, default):
     return best[1].value
 
 
+def ocr_failure(row, item, *, abstained):
+    return {
+        "session": row.session, "sequence": row.sequence, "frame": row.frame.frame_number,
+        "field": item["field"], "box": item["box"],
+        "reason": "abstention" if abstained else "incorrect",
+    }
+
+
 def evaluate(corpus, config, context=None):
     training = {row.frame.sha256: row.frame for row in corpus if row.split == "entrenamiento"}
     reader = build_reader(config, training)
@@ -432,6 +440,7 @@ def evaluate(corpus, config, context=None):
     exhaustive_frames = Counter()
     numeric = []
     numeric_failures = []
+    text_failures = []
     text = []
     numeric_by_field = defaultdict(list)
     text_by_field = defaultdict(list)
@@ -481,17 +490,15 @@ def evaluate(corpus, config, context=None):
             actual = localized_value(state.numeric, item, None)
             pair = (actual, item["expected"])
             if actual != item["expected"]:
-                numeric_failures.append({
-                    "session": row.session, "sequence": row.sequence, "frame": frame.frame_number,
-                    "field": item["field"], "box": item["box"],
-                    "reason": "abstention" if actual is None else "incorrect",
-                })
+                numeric_failures.append(ocr_failure(row, item, abstained=actual is None))
             numeric.append(pair)
             numeric_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
         for item in unseen_ocr(row, spec, "text", seen_ocr):
             actual = localized_value(state.located_text, item, "")
             pair = (actual, item["expected"])
+            if actual != item["expected"]:
+                text_failures.append(ocr_failure(row, item, abstained=actual == ""))
             text.append(pair)
             text_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
@@ -513,6 +520,7 @@ def evaluate(corpus, config, context=None):
         )
     ocr = text_metrics(text, numeric)
     ocr["numeric_failures"] = numeric_failures
+    ocr["text_failures"] = text_failures
     ocr["field_support"] = dict(fields)
     ocr["by_field"] = {
         field: text_metrics(text_by_field[field], numeric_by_field[field])
