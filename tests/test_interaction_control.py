@@ -68,11 +68,21 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
     session_file.write_text('{"rom_sha256": null, ' + original_session.lstrip()[1:], encoding="utf-8")
     with pytest.raises(ValueError, match="Clave duplicada.*rom_sha256"):
         phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
+    metadata = json.loads(original_session)
+    for offset in (-1, 1):
+        mismatched = dict(metadata, planned_frames=metadata["planned_frames"] + offset)
+        session_file.write_text(json.dumps(mismatched), encoding="utf-8")
+        with pytest.raises(ValueError, match="duración declarada"):
+            phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     session_file.write_text(original_session, encoding="utf-8")
 
     manifest = session / "captures.jsonl"
     records = manifest.read_text(encoding="utf-8").splitlines()
     assert json.loads(records[0])["context_only"] is True
+    late_context = dict(json.loads(records[0]), fotograma=metadata["planned_frames"] + 1)
+    manifest.write_text("\n".join([*records, json.dumps(late_context)]), encoding="utf-8")
+    with pytest.raises(ValueError, match="fuera de la duración del plan"):
+        phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     ambiguous = '{"fotograma": 0, ' + records[-1][1:]
     manifest.write_text("\n".join([*records[:-1], ambiguous]), encoding="utf-8")
     with pytest.raises(ValueError, match="Clave duplicada.*fotograma"):

@@ -96,6 +96,11 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
     ):
         raise ValueError("El plan original no coincide con el plan de referencia.")
 
+    schedule, scheduled_end = _capture_timeline(steps, 0)
+    declared_duration = session.get("planned_frames")
+    if type(declared_duration) is not int or declared_duration != scheduled_end:
+        raise ValueError("La duración declarada no coincide con el plan de arranque.")
+
     frames = []
     previous = 0
     with manifest.open(encoding="utf-8") as entries:
@@ -106,12 +111,14 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
             if (type(number) is not int or number <= previous or type(is_context) is not bool
                     or event.get("sesion") != source.name):
                 raise ValueError("El manifiesto contiene una captura fuera de orden o de otra sesión.")
+            if number > scheduled_end:
+                raise ValueError("El manifiesto contiene una captura fuera de la duración del plan.")
             previous = number
             if not is_context:
                 rgb = _read_final_rgb(source, number, event["archivo"], event["sha256"])
                 frames.append(ScreenFrame(number, 160, 144, rgb))
     indices = match_plan_captures(reference_steps, frames)
-    if indices != list(capture_schedule(reference_steps)):
+    if indices != list(schedule):
         raise ValueError("El manifiesto no contiene todas las capturas finales previstas.")
     return indices
 
