@@ -63,9 +63,20 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
     with pytest.raises(ValueError, match="plan original"):
         phase2_replay.check_boot_captures(session, [dict(reference[0], espera=3), reference[1]], rom_sha256=digest)
 
+    session_file = session / "session.json"
+    original_session = session_file.read_text(encoding="utf-8")
+    session_file.write_text('{"rom_sha256": null, ' + original_session.lstrip()[1:], encoding="utf-8")
+    with pytest.raises(ValueError, match="Clave duplicada.*rom_sha256"):
+        phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
+    session_file.write_text(original_session, encoding="utf-8")
+
     manifest = session / "captures.jsonl"
     records = manifest.read_text(encoding="utf-8").splitlines()
     assert json.loads(records[0])["context_only"] is True
+    ambiguous = '{"fotograma": 0, ' + records[-1][1:]
+    manifest.write_text("\n".join([*records[:-1], ambiguous]), encoding="utf-8")
+    with pytest.raises(ValueError, match="Clave duplicada.*fotograma"):
+        phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     manifest.write_text("\n".join(records[:-1]), encoding="utf-8")
     with pytest.raises(ValueError, match="todas las capturas finales"):
         phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)

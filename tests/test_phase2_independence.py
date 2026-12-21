@@ -262,3 +262,7 @@ def test_replay_checks_real_emulator_hash_and_button_timing(tmp_path, monkeypatc
     path.write_text("\n".join(map(json.dumps, steps)), encoding="utf-8")
     with pytest.raises(ValueError, match="diverge"):
         phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)
+    ambiguous = '{"sha256": null, ' + json.dumps(steps[0])[1:]
+    path.write_text("\n".join([ambiguous, json.dumps(steps[1])]), encoding="utf-8")
+    with pytest.raises(ValueError, match="Clave duplicada.*sha256"):
+        phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)

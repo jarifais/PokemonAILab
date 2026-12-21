@@ -11,6 +11,7 @@ import numpy as np
 from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, PyBoyEmulator, ScreenFrame
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
+from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Box
 from record_vision import control_regions, idle_control
 
@@ -79,7 +80,7 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
     manifest = source / "captures.jsonl"
     if plan.is_symlink() or manifest.is_symlink():
         raise ValueError("El plan y el manifiesto deben ser locales a la sesión.")
-    session = json.loads(plan.read_bytes())
+    session = json.loads(plan.read_bytes(), object_pairs_hook=unique_json_keys)
     if session.get("checkpoint_sha256") is not None or session.get("rom_sha256") != rom_sha256:
         raise ValueError("El origen de la sesión no coincide con la referencia de arranque.")
     steps = session["steps"]
@@ -94,7 +95,7 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
     previous = 0
     with manifest.open(encoding="utf-8") as entries:
         for line in entries:
-            event = json.loads(line)
+            event = json.loads(line, object_pairs_hook=unique_json_keys)
             number = event["fotograma"]
             is_context = event.get("context_only", False)
             if (type(number) is not int or number <= previous or type(is_context) is not bool
@@ -258,7 +259,7 @@ class ReplayEvidence:
             return
         if S_ISLNK(metadata.st_mode):
             raise ValueError("El manifiesto de reproducción debe ser local al corpus.")
-        entries = json.loads(manifest.read_text(encoding="utf-8-sig"))
+        entries = json.loads(manifest.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_json_keys)
         if not isinstance(entries, list):
             raise ValueError("El manifiesto de reproducción debe ser una lista.")
         sequences = {(row.session, row.sequence) for row in rows if row.sequence is not None}
@@ -305,7 +306,7 @@ class ReplayEvidence:
         if plan_file.is_symlink():
             raise ValueError("El plan de reproducción debe ser local a la sesión.")
         plan_data = plan_file.read_bytes()
-        metadata = json.loads(plan_data)
+        metadata = json.loads(plan_data, object_pairs_hook=unique_json_keys)
         if (metadata["checkpoint_sha256"] != checkpoint_hash
                 or any(row.checkpoint_sha256 != checkpoint_hash for row in anchors)):
             raise ValueError("La reproducción no acredita el checkpoint de toda la secuencia.")
@@ -322,7 +323,7 @@ class ReplayEvidence:
             raise ValueError("El índice de capturas debe ser local a la sesión.")
         capture_data = captures.read_bytes()
         for line in capture_data.splitlines():
-            event = json.loads(line)
+            event = json.loads(line, object_pairs_hook=unique_json_keys)
             number = event["fotograma"]
             if type(number) is not int or number <= checkpoint.frame_number or number in wanted:
                 raise ValueError("Fotograma de reproducción inválido o duplicado.")
@@ -457,7 +458,7 @@ def main():
     if args.check_boot_captures is not None:
         if not args.rom_sha256 or args.region:
             parser.error("El cotejo desde el arranque requiere --rom-sha256 y no acepta --region.")
-        steps = json.loads(args.check_boot_captures.read_bytes())
+        steps = json.loads(args.check_boot_captures.read_bytes(), object_pairs_hook=unique_json_keys)
         indices = check_boot_captures(args.session, steps, rom_sha256=args.rom_sha256)
         print(json.dumps({"capturas_cotejadas": len(indices), "indices_de_paso": indices}))
         return
