@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from pokemonailab.storage import LocalStorage
-from pokemonailab.visual_corpus import _signature, read_corpus
+from pokemonailab.visual_corpus import _signature, read_corpus, unique_json_keys
 from pokemonailab.visual_sequence import read_context
 from phase2_replay import ReplayEvidence, uniform_rgb
 
@@ -108,7 +108,8 @@ def build_freeze(root, config, rows, context, previous):
 def verify_freeze(path, root, config, rows, context):
     path = Path(path).resolve()
     LocalStorage(path.parent)
-    frozen = json.loads(path.read_text(encoding="utf-8"))
+    data = path.read_bytes()
+    frozen = json.loads(data.decode("utf-8"), object_pairs_hook=unique_json_keys)
     if build_freeze(root, config, rows, context, frozen["previous"]) != frozen:
         raise ValueError("Cambió el corpus, la configuración, el historial o el código congelado.")
-    return digest(path)
+    return hashlib.sha256(data).hexdigest()

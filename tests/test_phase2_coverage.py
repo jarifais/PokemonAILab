@@ -878,7 +878,10 @@ def test_ocr_requires_location_and_field(audit):
     assert localized_value(readings, {"field": "nivel", "box": [32, 24, 8, 8]}, None) is None
 
 
-def test_freeze_requires_distinct_history_and_detects_changes(audit, tmp_path):
+def test_freeze_requires_distinct_history_and_detects_changes(audit, tmp_path, monkeypatch):
+    import hashlib
+
+    import phase2_freeze
     from phase2_freeze import build_freeze, verify_freeze
     from pokemonailab.visual_corpus import read_corpus
 
@@ -905,11 +908,24 @@ def test_freeze_requires_distinct_history_and_detects_changes(audit, tmp_path):
     with pytest.raises(ValueError, match="exactos o similares"):
         build_freeze(root, config, rows, {}, [similar])
     freeze = tmp_path / "freeze.json"
-    freeze.write_text(json.dumps(build_freeze(root, config, rows, {}, [previous])), encoding="utf-8")
-    assert len(verify_freeze(freeze, root, config, rows, {})) == 64
+    valid = json.dumps(build_freeze(root, config, rows, {}, [previous])).encode("utf-8")
+    freeze.write_bytes(valid)
+    assert verify_freeze(freeze, root, config, rows, {}) == hashlib.sha256(valid).hexdigest()
+    freeze.write_bytes(b'{"version": 1, ' + valid[1:])
+    with pytest.raises(ValueError, match="Clave duplicada.*version"):
+        verify_freeze(freeze, root, config, rows, {})
+    freeze.write_bytes(valid)
     config.write_text('{"definitive": false}', encoding="utf-8")
     with pytest.raises(ValueError, match="Cambió"):
         verify_freeze(freeze, root, config, rows, {})
+    config.write_text('{"definitive": true}', encoding="utf-8")
+
+    def replace_during_verification(*args):
+        freeze.write_bytes(b"{}")
+        return build_freeze(*args)
+
+    monkeypatch.setattr(phase2_freeze, "build_freeze", replace_during_verification)
+    assert verify_freeze(freeze, root, config, rows, {}) == hashlib.sha256(valid).hexdigest()
 
 
 def test_locates_pc_quantity_inside_the_visible_spinner():
