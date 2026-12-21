@@ -462,8 +462,8 @@ def test_coverage_rejects_text_passed_off_as_numeric_field(audit):
 
 
 def test_ocr_repeated_field_does_not_inflate_coverage(audit):
-    a = ScreenFrame(1, 1, 1, b"\0\0\0")
-    b = ScreenFrame(2, 1, 1, b"\xff\xff\xff")
+    a = ScreenFrame(1, 8, 8, bytes(8 * 8 * 3))
+    b = ScreenFrame(2, 8, 8, b"\xff" * (8 * 8 * 3))
     frames = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", f, "s1", True) for f in (a, b)]
     field = {"field": "nivel", "min": 1, "max": 100, "expected": 6, "box": [0, 0, 8, 8]}
     config = {"annotations": {f.sha256: {"numeric": [field]} for f in (a, b)}}
@@ -496,6 +496,16 @@ def test_ocr_rejects_conflicting_values_for_one_field_and_box(audit):
     annotations[a.sha256]["numeric"][1] = other | {"instance": "alternativa"}
     with pytest.raises(ValueError, match="Valores OCR contradictorios.*nivel.*fotograma 1"):
         audit(rows, {"annotations": annotations})
+
+
+@pytest.mark.parametrize("box", [[True, 0, 8, 8], [0, 0, 0, 8], [9, 0, 8, 8], [0, 0, 8]])
+def test_ocr_coverage_rejects_malformed_or_outside_boxes(audit, box):
+    frame = ScreenFrame(1, 16, 8, bytes(16 * 8 * 3))
+    row = VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True)
+    spec = {"field": "nivel", "min": 1, "max": 100, "expected": 7, "box": box}
+    config = {"annotations": {frame.sha256: {"numeric": [spec]}}}
+    with pytest.raises(ValueError, match="Caja OCR.*nivel.*fotograma 1"):
+        audit([row], config)
 
 
 def test_equal_current_and_maximum_pp_are_separate_but_repeated_frames_are_not(audit):

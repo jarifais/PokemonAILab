@@ -86,7 +86,17 @@ def unseen_ocr(row, spec, kind, seen):
                 raise ValueError(f"Valor de referencia inválido: {field}.")
         elif not isinstance(value, str) or not value.strip():
             raise ValueError(f"Texto de referencia vacío o inválido: {field}.")
-        box = tuple(item.get("box", ()))
+        coords = item.get("box")
+        box = ()
+        if "box" in item:
+            error = f"Caja OCR inválida para {field} en el fotograma {row.frame.frame_number}."
+            if not isinstance(coords, (list, tuple)) or len(coords) != 4 or any(type(n) is not int for n in coords):
+                raise ValueError(error)
+            x, y, width, height = coords
+            if (x < 0 or y < 0 or width <= 0 or height <= 0
+                    or x + width > row.frame.width or y + height > row.frame.height):
+                raise ValueError(error)
+            box = tuple(coords)
         if box and values_by_box.setdefault((field, box), value) != value:
             raise ValueError(f"Valores OCR contradictorios para {field} en el fotograma {row.frame.frame_number}.")
         instance = item.get("instance", box)
