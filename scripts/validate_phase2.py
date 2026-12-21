@@ -308,6 +308,22 @@ def coverage_matrix(corpus, config):
     }
 
 
+def check_training_references(config, corpus):
+    """Comprueba la procedencia de las referencias declaradas sin construir el lector."""
+    training = {row.frame.sha256 for row in corpus if row.split == "entrenamiento"}
+
+    def check(label, spec):
+        if not isinstance(spec, dict) or not isinstance(spec.get("sha256"), str) or spec["sha256"] not in training:
+            raise ValueError(f"{label} debe referirse a un fotograma de entrenamiento del corpus.")
+
+    for label in ("window", "battle_intro"):
+        if config.get(label) is not None:
+            check(label, config[label])
+    for label in ("templates", "glyphs", "terrain", "sprite_background"):
+        for index, spec in enumerate(config.get(label, [])):
+            check(f"{label}[{index}]", spec)
+
+
 def build_reader(config, training):
     def frame(row):
         return training[row["sha256"]]
@@ -502,6 +518,7 @@ def main():
         report["integrity"] = all(report["corpus"].values())
         config = json.loads(args.config.read_text(encoding="utf-8-sig"))
         report["definitive"] = config.get("definitive") is True
+        check_training_references(config, corpus)
         context = read_context(args.corpus.resolve(), [row for row in corpus if row.split == "prueba"])
         report["coverage"] = coverage_matrix(corpus, config)
         if args.coverage_only:

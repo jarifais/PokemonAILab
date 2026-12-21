@@ -17,21 +17,28 @@ def audit(monkeypatch):
     return coverage_matrix
 
 
-@pytest.mark.parametrize("failure", [None, "manifest", "config", "context"])
+@pytest.mark.parametrize("failure", [None, "manifest", "config", "context", "glyph_from_test", "glyph_missing"])
 def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, monkeypatch, capsys, failure):
     import validate_phase2 as validator
 
     def unexpected(*args, **kwargs):
         pytest.fail("El recuento debe limitarse a la comprobación de archivos y etiquetas.")
 
+    frame = ScreenFrame(1, 1, 1, bytes(3))
+    training = ScreenFrame(1, 1, 1, b"\xff\xff\xff")
+
     def read(_):
         if failure == "manifest":
             raise PermissionError("Acceso denegado al manifiesto")
-        frame = ScreenFrame(1, 1, 1, bytes(3))
-        return [VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True)]
+        return [
+            VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True),
+            VisualSample(Scene.MENU, "entrenamiento", "b", "ruta", training, "s2", True),
+        ]
 
     config = tmp_path / "config.json"
-    config.write_text("{" if failure == "config" else "{}", encoding="utf-8")
+    glyph_sha = {"glyph_from_test": frame.sha256, "glyph_missing": "0" * 64}.get(failure, training.sha256)
+    spec = {"glyphs": [{"character": "7", "sha256": glyph_sha, "box": [0, 0, 1, 1]}]}
+    config.write_text("{" if failure == "config" else json.dumps(spec), encoding="utf-8")
     if failure == "context":
         directory = tmp_path / "context"
         directory.mkdir()
@@ -52,6 +59,8 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
     assert ("evaluation_error" in report) == (failure is not None)
     if failure == "context":
         assert "contexto duplicado" in report["evaluation_error"]
+    if failure in ("glyph_from_test", "glyph_missing"):
+        assert "glyphs[0]" in report["evaluation_error"] and "entrenamiento" in report["evaluation_error"]
     assert "human_isolation" not in report and "regression" not in report
 
 
