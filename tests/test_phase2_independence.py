@@ -100,6 +100,23 @@ def test_optional_freeze_manifests_propagate_access_errors(tmp_path, monkeypatch
             snapshot(root, rows, {})
 
 
+@pytest.mark.parametrize(("entries", "error"), [
+    ({}, "debe ser una lista"),
+    ([{}], "entrada 1.*sesión y secuencia"),
+    ([{"sesion": "reserved", "secuencia": []}], "entrada 1.*sesión y secuencia"),
+    ([{"sesion": "reserved", "secuencia": "desconocida"}], "entrada 1.*sin muestras"),
+])
+def test_replay_manifest_rejects_invalid_sequence_references(tmp_path, monkeypatch, entries, error):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from phase2_replay import ReplayEvidence
+
+    root = tmp_path / "reserved"
+    rows = make_corpus(root, graphics(1))
+    (root / "replays.json").write_text(json.dumps(entries), encoding="utf-8")
+    with pytest.raises(ValueError, match=error):
+        ReplayEvidence(root, rows)
+
+
 def test_common_interface_does_not_override_or_duplicate_provenance(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from phase2_freeze import build_freeze

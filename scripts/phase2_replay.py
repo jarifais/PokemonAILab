@@ -258,8 +258,18 @@ class ReplayEvidence:
             return
         if S_ISLNK(metadata.st_mode):
             raise ValueError("El manifiesto de reproducción debe ser local al corpus.")
-        for entry in json.loads(manifest.read_text(encoding="utf-8-sig")):
-            key = (entry["sesion"], entry["secuencia"])
+        entries = json.loads(manifest.read_text(encoding="utf-8-sig"))
+        if not isinstance(entries, list):
+            raise ValueError("El manifiesto de reproducción debe ser una lista.")
+        sequences = {(row.session, row.sequence) for row in rows if row.sequence is not None}
+        for index, entry in enumerate(entries, 1):
+            if not isinstance(entry, dict):
+                raise ValueError(f"Manifiesto de reproducción, entrada {index}: se esperaba un objeto.")
+            key = (entry.get("sesion"), entry.get("secuencia"))
+            if not all(isinstance(part, str) and part.strip() for part in key):
+                raise ValueError(f"Manifiesto de reproducción, entrada {index}: sesión y secuencia no válidas.")
+            if key not in sequences:
+                raise ValueError(f"Manifiesto de reproducción, entrada {index}: secuencia sin muestras del corpus.")
             if key in self.entries:
                 raise ValueError("Reproducción duplicada para una secuencia.")
             self.entries[key] = entry
