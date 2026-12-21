@@ -1711,3 +1711,12 @@ El recuento y la evaluación rechazan identificadores de instancia distintos par
 Pasaron `python -m pip check`, `python -m pytest -q` (313 pruebas y un aviso de SDL2) y `python scripts/check_git.py`. El informe privado `--coverage-only` de `phase2-zkf4kbln` coincide byte a byte con la referencia de desarrollo. Reúne 182 imágenes, 165 de prueba en cinco escenas y 154 referencias para 14 campos OCR. Trece de las 14 entidades completan su revisión y alcanzan los mínimos de cobertura. Para elementos interactivos faltan 80 revisiones y ejemplos positivos. Siguen vigentes los umbrales de aceptación.
 
 La sesión candidata y la ROM devolvieron `PermissionError`. El sistema rechazó el reintento al fallar la solicitud de aprobación. Al recuperar el acceso de lectura, ejecutar la calibración aislada, cotejar las 15 capturas antes de incorporar las tres vistas del PC y repetir los dos controles direccionales. Quedan pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.
+
+
+### 21 de diciembre de 2026 · Ubicación de una instancia OCR dentro del fotograma
+
+El recuento y la evaluación rechazan que una misma instancia de un campo OCR tenga dos cajas distintas en un fotograma. Antes, una caja podía quedar descartada por la deduplicación. La regresión reproduce el caso de dos cajas de PP con el mismo identificador y valor. Verifica también que una instancia puede cambiar de posición entre fotogramas sin duplicar la lectura.
+
+Pasaron `python -m pip check`, `python -m pytest -q` (314 pruebas y un aviso de SDL2) y `python scripts/check_git.py`. El informe privado `--coverage-only` de `phase2-xoatc6y3` coincide byte a byte con la referencia de desarrollo. Reúne 182 imágenes, 165 de prueba en cinco escenas y 154 referencias para 14 campos OCR. Trece de las 14 entidades completan su revisión y alcanzan los mínimos de cobertura. Para elementos interactivos faltan 80 revisiones y ejemplos positivos. Siguen vigentes los umbrales de aceptación.
+
+La sesión candidata y la ROM devolvieron `PermissionError`. El sistema rechazó el reintento al fallar la solicitud de aprobación. Al recuperar el acceso de lectura, ejecutar la calibración aislada, cotejar las 15 capturas antes de incorporar las tres vistas del PC y repetir los dos controles direccionales. Quedan pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.

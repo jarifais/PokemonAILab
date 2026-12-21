@@ -512,6 +512,19 @@ def test_ocr_coverage_rejects_malformed_or_outside_boxes(audit, box):
         audit([row], config)
 
 
+def test_ocr_instance_can_move_between_frames_but_has_one_box_per_frame(audit):
+    a = ScreenFrame(1, 16, 8, bytes(16 * 8 * 3))
+    b = ScreenFrame(2, 16, 8, b"\xff" * (16 * 8 * 3))
+    rows = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True) for frame in (a, b)]
+    first = {"field": "pp", "min": 0, "max": 99, "expected": 7, "box": [0, 0, 8, 8], "instance": "actual"}
+    moved = first | {"box": [8, 0, 8, 8]}
+    annotations = {a.sha256: {"numeric": [first]}, b.sha256: {"numeric": [moved]}}
+    assert audit(rows, {"annotations": annotations})["ocr"]["pp"]["samples"] == 1
+    annotations[a.sha256]["numeric"].append(moved)
+    with pytest.raises(ValueError, match="Instancia OCR.*varias cajas.*pp.*fotograma 1"):
+        audit(rows, {"annotations": annotations})
+
+
 def test_equal_current_and_maximum_pp_are_separate_but_repeated_frames_are_not(audit):
     from validate_phase2 import localized_value
     from pokemonailab.visual_entities import Box

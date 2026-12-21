@@ -77,6 +77,7 @@ def unseen_ocr(row, spec, kind, seen):
     """Valida las referencias y cuenta una lectura por valor y campo en cada secuencia."""
     allowed = NUMERIC_FIELDS if kind == "numeric" else TEXT_FIELDS
     annotations_by_box = {}
+    boxes_by_instance = {}
     for item in spec.get(kind, []):
         field, value = item["field"], item["expected"]
         if field not in allowed:
@@ -104,6 +105,8 @@ def unseen_ocr(row, spec, kind, seen):
                 raise ValueError(f"Valores OCR contradictorios para {field} en el fotograma {row.frame.frame_number}.")
             if previous_instance != instance:
                 raise ValueError(f"Instancias OCR contradictorias para {field} en el fotograma {row.frame.frame_number}.")
+            if boxes_by_instance.setdefault((field, instance), box) != box:
+                raise ValueError(f"Instancia OCR con varias cajas para {field} en el fotograma {row.frame.frame_number}.")
         key = (row.session, row.sequence, kind, field, instance, value)
         if key not in seen:
             seen.add(key)
