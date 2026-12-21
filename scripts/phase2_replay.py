@@ -251,7 +251,7 @@ class ReplayEvidence:
         wanted = {}
         controls = {}
         context = {}
-        final_frames = set()
+        final_files = {}
         unclassified_frames = set()
         captures = source / "captures.jsonl"
         if captures.is_symlink():
@@ -270,7 +270,7 @@ class ReplayEvidence:
                 # Los manifiestos antiguos no distinguían las capturas intermedias.
                 unclassified_frames.add(number)
             elif not is_context:
-                final_frames.add(number)
+                final_files[number] = event.get("archivo")
             if (is_context and event.get("archivo") == f"{number}.rgb"
                     and event.get("checkpoint_sha256") == checkpoint_hash):
                 context[number] = event["sha256"]
@@ -292,8 +292,18 @@ class ReplayEvidence:
                 or not 1 <= metadata["planned_frames"] + extra <= 120000):
             raise ValueError("El plan de reproducción excede el presupuesto.")
         expected_final = set(capture_schedule(steps, start_frame=checkpoint.frame_number).values())
+        final_frames = final_files.keys()
         if not final_frames <= expected_final <= final_frames | unclassified_frames:
             raise ValueError("Las capturas finales del manifiesto no coinciden con los pasos del plan.")
+        rgb_size = 160 * 144 * 3
+        for number, name in final_files.items():
+            path = source / f"{number}.rgb"
+            if name != path.name or path.is_symlink() or not path.is_file():
+                raise ValueError("El archivo de la captura final debe ser local y corresponder a su fotograma.")
+            with path.open("rb") as stream:
+                rgb = stream.read(rgb_size + 1)
+            if len(rgb) != rgb_size or hashlib.sha256(rgb).hexdigest() != wanted[number]:
+                raise ValueError("La imagen de la captura final no coincide con el manifiesto.")
         if controls and metadata.get("mode") != EmulatorMode.LABORATORY.value:
             raise ValueError("Los controles A requieren una sesión de laboratorio.")
         spacing = metadata.get("control_context_step")

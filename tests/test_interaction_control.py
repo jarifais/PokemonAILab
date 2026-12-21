@@ -383,9 +383,25 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
     manifest = output / "captures.jsonl"
 
     def unexpected_rom_read(*args):
-        pytest.fail("El manifiesto incompleto debe rechazarse antes de abrir la ROM.")
+        pytest.fail("La captura inválida debe rechazarse antes de abrir la ROM.")
 
     monkeypatch.setattr(phase2_replay, "locate_red", unexpected_rom_read)
+    final_file = output / rows[-1]["archivo"]
+    pixels = final_file.read_bytes()
+    for data in (bytes([pixels[0] ^ 1]) + pixels[1:], pixels[:-1]):
+        final_file.write_bytes(data)
+        with pytest.raises(ValueError, match="imagen de la captura final"):
+            phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+    final_file.unlink()
+    with pytest.raises(ValueError, match="archivo de la captura final"):
+        phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+    final_file.write_bytes(pixels)
+
+    wrong_file = [*rows[:-1], dict(rows[-1], archivo=rows[1]["archivo"])]
+    manifest.write_text("".join(json.dumps(row) + "\n" for row in wrong_file), encoding="utf-8")
+    with pytest.raises(ValueError, match="archivo de la captura final"):
+        phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+
     early = following.frame_number - 1
     for modified in (
         rows[:-1],
