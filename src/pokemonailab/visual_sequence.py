@@ -2,6 +2,7 @@
 
 import json
 from collections import defaultdict
+from io import StringIO
 from pathlib import Path
 
 from .emulators import ScreenFrame
@@ -13,12 +14,17 @@ def sequence_key(sample):
 
 
 def read_context(root: Path, test):
+    return read_context_snapshot(root, test)[0]
+
+
+def read_context_snapshot(root: Path, test):
+    """Devuelve los fotogramas de contexto y el manifiesto leído para cargarlos."""
     directory = root / "context"
     manifest = directory / "manifest.jsonl"
     try:
         manifest.stat()
     except FileNotFoundError:
-        return {}
+        return {}, None
     if directory.resolve() != directory or manifest.is_symlink():
         raise ValueError("El contexto debe quedar dentro del corpus privado.")
     scored = defaultdict(dict)
@@ -27,7 +33,8 @@ def read_context(root: Path, test):
             scored[sequence_key(row)][row.frame.frame_number] = row.frame.sha256
     result = defaultdict(dict)
     seen = set()
-    with manifest.open(encoding="utf-8") as file:
+    data = manifest.read_bytes()
+    with StringIO(data.decode("utf-8"), newline=None) as file:
         for line_number, line in enumerate(file, 1):
             try:
                 row = json.loads(line, object_pairs_hook=unique_json_keys)
@@ -52,7 +59,7 @@ def read_context(root: Path, test):
                     raise ValueError("El contexto no reproduce el fotograma anotado.")
                 continue  # La observación anotada se procesa exactamente una vez.
             result[key][number] = frame
-    return result
+    return result, data
 
 
 def ordered_events(test, context):

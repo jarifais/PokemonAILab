@@ -140,7 +140,7 @@ def test_replay_manifest_rejects_invalid_sequence_references(tmp_path, monkeypat
         ReplayEvidence(root, rows)
 
 
-@pytest.mark.parametrize("replaced_input", ["config", "manifest"])
+@pytest.mark.parametrize("replaced_input", ["config", "manifest", "context", "absent_context"])
 def test_frozen_evaluation_checks_the_inputs_it_actually_loaded(tmp_path, monkeypatch, capsys, replaced_input):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     import validate_phase2 as validator
@@ -151,22 +151,47 @@ def test_frozen_evaluation_checks_the_inputs_it_actually_loaded(tmp_path, monkey
     config = tmp_path / "config.json"
     original = b'{"definitive": true}'
     config.write_bytes(original)
+    context_manifest = reserved / "context" / "manifest.jsonl"
+    original_context = None
+    if replaced_input in ("context", "absent_context"):
+        context_manifest.parent.mkdir()
+        frame = ScreenFrame(1, 160, 144, graphics(3))
+        (context_manifest.parent / "1.rgb").write_bytes(frame.rgb)
+        original_context = json.dumps(dict(
+            sesion="reserved", secuencia="reserved", fotograma=1, archivo="1.rgb", sha256=frame.sha256,
+        )).encode("utf-8")
+        if replaced_input == "absent_context":
+            original_context = b""
+        context_manifest.write_bytes(original_context)
     freeze = tmp_path / "freeze.json"
-    freeze.write_text(json.dumps(validator.build_freeze(reserved, config, rows, {}, [history])), encoding="utf-8")
+    freeze.write_text(json.dumps(
+        validator.build_freeze(reserved, config, rows, read_context(reserved, rows), [history])
+    ), encoding="utf-8")
     manifest = reserved / "manifest.jsonl"
     original_manifest = manifest.read_bytes()
     if replaced_input == "config":
         config.write_bytes(b'{"definitive": false}')
-    else:
+    elif replaced_input == "manifest":
         manifest.write_bytes(original_manifest.replace(b'"mapa"', b'"dialogo"'))
+    elif replaced_input == "context":
+        context_manifest.write_bytes(original_context.replace(b'"fotograma": 1', b'"fotograma": 0'))
+    else:
+        context_manifest.unlink()
 
     def replace_after_loading(loaded_config, loaded_rows):
         if replaced_input == "config":
             assert loaded_config["definitive"] is False
             config.write_bytes(original)
-        else:
+        elif replaced_input == "manifest":
             assert loaded_rows[0].scene.value == "dialogo"
             manifest.write_bytes(original_manifest)
+
+    coverage = validator.coverage_matrix
+
+    def restore_context_after_loading(*args):
+        if original_context is not None:
+            context_manifest.write_bytes(original_context)
+        return coverage(*args)
 
     def unexpected(*args, **kwargs):
         pytest.fail("Los datos cargados no coinciden con la congelación.")
@@ -174,6 +199,7 @@ def test_frozen_evaluation_checks_the_inputs_it_actually_loaded(tmp_path, monkey
     monkeypatch.setenv("POKEMONAILAB_HOME", str(tmp_path))
     monkeypatch.setattr(validator.sys, "argv", ["validate_phase2.py", str(reserved), str(config), "--frozen", str(freeze)])
     monkeypatch.setattr(validator, "check_training_references", replace_after_loading)
+    monkeypatch.setattr(validator, "coverage_matrix", restore_context_after_loading)
     monkeypatch.setattr(validator, "evaluate", unexpected)
     monkeypatch.setattr(validator, "human_isolation", unexpected)
     monkeypatch.setattr(validator.subprocess, "run", unexpected)

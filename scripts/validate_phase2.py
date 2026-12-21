@@ -24,7 +24,7 @@ from pokemonailab.visual_entities import (
 from pokemonailab.visual_sprites import VisualSpriteSegmenter
 from pokemonailab.visual_state import VisualStateReader
 from pokemonailab.visual_terrain import ENTITY_BY_TERRAIN, Terrain, TileTerrainRecognizer
-from pokemonailab.visual_sequence import ordered_events, read_context
+from pokemonailab.visual_sequence import ordered_events, read_context_snapshot
 from pokemonailab.visual_windows import BattleIntroPattern, StructuralSceneRecognizer, TemporalSceneRecognizer, WindowGeometry
 
 from benchmark_vision import MIN_CORPUS_SIZE, REQUIRED_SCENES, majority_baseline, scene_acceptance
@@ -680,7 +680,7 @@ def main():
             raise ValueError("La configuración debe ser un objeto JSON.")
         report["definitive"] = config.get("definitive") is True
         check_training_references(config, corpus)
-        context = read_context(root, [row for row in corpus if row.split == "prueba"])
+        context, context_data = read_context_snapshot(root, [row for row in corpus if row.split == "prueba"])
         report["coverage"] = coverage_matrix(corpus, config)
         if args.coverage_only:
             return finish(0)
@@ -688,7 +688,8 @@ def main():
             destination = args.freeze.resolve()
             LocalStorage(destination.parent)
             frozen = build_freeze(
-                root, args.config, corpus, context, args.previous, config_data=config_data, manifest_data=manifest_data
+                root, args.config, corpus, context, args.previous,
+                config_data=config_data, manifest_data=manifest_data, context_data=context_data,
             )
             with destination.open("x", encoding="utf-8") as file:
                 json.dump(frozen, file, ensure_ascii=False, indent=2)
@@ -696,7 +697,8 @@ def main():
             return 0
         if args.frozen:
             report["freeze_sha256"] = verify_freeze(
-                args.frozen, root, args.config, corpus, context, config_data=config_data, manifest_data=manifest_data
+                args.frozen, root, args.config, corpus, context,
+                config_data=config_data, manifest_data=manifest_data, context_data=context_data,
             )
         report.update(evaluate(corpus, config, context))
         for label, metrics in report["entities"].items():

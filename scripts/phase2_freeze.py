@@ -7,11 +7,12 @@ from pathlib import Path
 
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import _signature, read_corpus, unique_json_keys
-from pokemonailab.visual_sequence import read_context
+from pokemonailab.visual_sequence import read_context_snapshot
 from phase2_replay import ReplayEvidence, uniform_rgb
 
 
 ROOT = Path(__file__).resolve().parents[1]
+_CONTEXT_NOT_LOADED = object()
 
 
 def digest(path):
@@ -25,12 +26,15 @@ def optional_digest(path):
         return None
 
 
-def snapshot(root, rows, context, *, manifest_data=None):
-    context_manifest = root / "context" / "manifest.jsonl"
+def snapshot(root, rows, context, *, manifest_data=None, context_data=_CONTEXT_NOT_LOADED):
+    if context_data is _CONTEXT_NOT_LOADED:
+        context_digest = optional_digest(root / "context" / "manifest.jsonl")
+    else:
+        context_digest = None if context_data is None else hashlib.sha256(context_data).hexdigest()
     replay_manifest = root / "replays.json"
     return {
         "manifest": digest(root / "manifest.jsonl") if manifest_data is None else hashlib.sha256(manifest_data).hexdigest(),
-        "context_manifest": optional_digest(context_manifest),
+        "context_manifest": context_digest,
         "replay_manifest": optional_digest(replay_manifest),
         "frames": [row.frame.sha256 for row in rows],
         "context_frames": [frame.sha256 for key in sorted(context)
@@ -38,7 +42,9 @@ def snapshot(root, rows, context, *, manifest_data=None):
     }
 
 
-def build_freeze(root, config, rows, context, previous, *, config_data=None, manifest_data=None):
+def build_freeze(
+    root, config, rows, context, previous, *, config_data=None, manifest_data=None, context_data=_CONTEXT_NOT_LOADED
+):
     root = LocalStorage(root).root
     config = Path(config).resolve()
     LocalStorage(config.parent)
@@ -82,7 +88,7 @@ def build_freeze(root, config, rows, context, previous, *, config_data=None, man
         prior = LocalStorage(location).root
         older_manifest = (prior / "manifest.jsonl").read_bytes()
         older = read_corpus(prior, manifest_data=older_manifest)
-        older_context = read_context(prior, [row for row in older if row.split == "prueba"])
+        older_context, older_context_data = read_context_snapshot(prior, [row for row in older if row.split == "prueba"])
         if any(row.session in test_sessions or row.location in test_locations
                or row.sequence in test_sequences or row.checkpoint_sha256 in test_checkpoints for row in older):
             raise ValueError("La prueba comparte sesión, ubicación, secuencia o checkpoint con el historial declarado.")
@@ -92,7 +98,7 @@ def build_freeze(root, config, rows, context, previous, *, config_data=None, man
         if any(overlaps(key, frame, older_evidence) for key, frame in older_frames):
             raise ValueError("La prueba comparte fotogramas exactos o similares con el historial declarado.")
         history[str(prior)] = {
-            **snapshot(prior, older, older_context, manifest_data=older_manifest),
+            **snapshot(prior, older, older_context, manifest_data=older_manifest, context_data=older_context_data),
             "replays": older_evidence.fingerprints,
         }
     sources = [*sorted((ROOT / "src/pokemonailab").rglob("*.py")),
@@ -103,19 +109,22 @@ def build_freeze(root, config, rows, context, previous, *, config_data=None, man
         "version": 2,
         "config_sha256": hashlib.sha256(config_data if config_data is not None else config.read_bytes()).hexdigest(),
         "sources_sha256": {path.relative_to(ROOT).as_posix(): digest(path) for path in sources},
-        "corpus": snapshot(root, rows, context, manifest_data=manifest_data),
+        "corpus": snapshot(root, rows, context, manifest_data=manifest_data, context_data=context_data),
         "replays": test_evidence.fingerprints,
         "previous": history,
     }
 
 
-def verify_freeze(path, root, config, rows, context, *, config_data=None, manifest_data=None):
+def verify_freeze(
+    path, root, config, rows, context, *, config_data=None, manifest_data=None, context_data=_CONTEXT_NOT_LOADED
+):
     path = Path(path).resolve()
     LocalStorage(path.parent)
     data = path.read_bytes()
     frozen = json.loads(data.decode("utf-8"), object_pairs_hook=unique_json_keys)
     current = build_freeze(
-        root, config, rows, context, frozen["previous"], config_data=config_data, manifest_data=manifest_data
+        root, config, rows, context, frozen["previous"],
+        config_data=config_data, manifest_data=manifest_data, context_data=context_data,
     )
     if current != frozen:
         raise ValueError("Cambió el corpus, la configuración, el historial o el código congelado.")
