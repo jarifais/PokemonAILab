@@ -485,7 +485,11 @@ def test_ocr_checks_invalid_annotations_before_deduplicating(audit, change):
             audit(ordering, config)
 
 
-def test_ocr_rejects_conflicting_values_for_one_field_and_box(audit):
+@pytest.mark.parametrize(("change", "error"), [
+    ({"expected": 8, "instance": "alternativa"}, "Valores OCR contradictorios"),
+    ({"instance": "alternativa"}, "Instancias OCR contradictorias"),
+])
+def test_ocr_rejects_conflicting_annotations_for_one_field_and_box(audit, change, error):
     a = ScreenFrame(1, 16, 8, bytes(16 * 8 * 3))
     b = ScreenFrame(2, 16, 8, b"\xff" * (16 * 8 * 3))
     rows = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True) for frame in (a, b)]
@@ -493,8 +497,8 @@ def test_ocr_rejects_conflicting_values_for_one_field_and_box(audit):
     other = field | {"expected": 8}
     annotations = {a.sha256: {"numeric": [field, field]}, b.sha256: {"numeric": [other]}}
     assert audit(rows, {"annotations": annotations})["ocr"]["nivel"]["samples"] == 2
-    annotations[a.sha256]["numeric"][1] = other | {"instance": "alternativa"}
-    with pytest.raises(ValueError, match="Valores OCR contradictorios.*nivel.*fotograma 1"):
+    annotations[a.sha256]["numeric"][1] = field | change
+    with pytest.raises(ValueError, match=f"{error}.*nivel.*fotograma 1"):
         audit(rows, {"annotations": annotations})
 
 

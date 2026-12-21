@@ -76,7 +76,7 @@ def entity_annotations(frame, spec):
 def unseen_ocr(row, spec, kind, seen):
     """Valida las referencias y cuenta una lectura por valor y campo en cada secuencia."""
     allowed = NUMERIC_FIELDS if kind == "numeric" else TEXT_FIELDS
-    values_by_box = {}
+    annotations_by_box = {}
     for item in spec.get(kind, []):
         field, value = item["field"], item["expected"]
         if field not in allowed:
@@ -97,9 +97,13 @@ def unseen_ocr(row, spec, kind, seen):
                     or x + width > row.frame.width or y + height > row.frame.height):
                 raise ValueError(error)
             box = tuple(coords)
-        if box and values_by_box.setdefault((field, box), value) != value:
-            raise ValueError(f"Valores OCR contradictorios para {field} en el fotograma {row.frame.frame_number}.")
         instance = item.get("instance", box)
+        if box:
+            previous_value, previous_instance = annotations_by_box.setdefault((field, box), (value, instance))
+            if previous_value != value:
+                raise ValueError(f"Valores OCR contradictorios para {field} en el fotograma {row.frame.frame_number}.")
+            if previous_instance != instance:
+                raise ValueError(f"Instancias OCR contradictorias para {field} en el fotograma {row.frame.frame_number}.")
         key = (row.session, row.sequence, kind, field, instance, value)
         if key not in seen:
             seen.add(key)
