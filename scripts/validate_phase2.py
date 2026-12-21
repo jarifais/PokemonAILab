@@ -84,7 +84,10 @@ def ocr_annotations(row, spec, kind):
         if field not in allowed:
             raise ValueError(f"Campo OCR incompatible con {kind}: {field}.")
         if kind == "numeric":
-            if type(value) is not int or not item["min"] <= value <= item["max"]:
+            minimum, maximum = item.get("min"), item.get("max")
+            if type(minimum) is not int or type(maximum) is not int or minimum > maximum:
+                raise ValueError(f"Intervalo OCR inválido para {field} en el fotograma {row.frame.frame_number}.")
+            if type(value) is not int or not minimum <= value <= maximum:
                 raise ValueError(f"Valor de referencia inválido: {field}.")
         elif not isinstance(value, str) or not value.strip():
             raise ValueError(f"Texto de referencia vacío o inválido: {field}.")

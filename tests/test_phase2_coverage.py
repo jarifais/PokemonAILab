@@ -620,6 +620,17 @@ def test_ocr_coverage_rejects_missing_boxes(audit, kind, spec):
         audit([row], config)
 
 
+@pytest.mark.parametrize(("minimum", "maximum"), [(True, 100), (0, 7.5), (8, 6), (0, "100"), (None, 100)])
+def test_ocr_coverage_rejects_invalid_numeric_ranges(audit, minimum, maximum):
+    frame = ScreenFrame(1, 16, 8, bytes(16 * 8 * 3))
+    row = VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True)
+    spec = {"field": "nivel", "max": maximum, "expected": 7, "box": [0, 0, 8, 8]}
+    if minimum is not None:
+        spec["min"] = minimum
+    with pytest.raises(ValueError, match="Intervalo OCR.*nivel.*fotograma 1"):
+        audit([row], {"annotations": {frame.sha256: {"numeric": [spec]}}})
+
+
 def test_ocr_instance_can_move_between_frames_but_has_one_box_per_frame(audit):
     a = ScreenFrame(1, 16, 8, bytes(16 * 8 * 3))
     b = ScreenFrame(2, 16, 8, b"\xff" * (16 * 8 * 3))
