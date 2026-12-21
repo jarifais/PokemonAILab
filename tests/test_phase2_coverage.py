@@ -81,7 +81,7 @@ def test_coverage_counts_only_reviewed_and_exhaustive_labels(audit):
         frame.sha256: {
             "exhaustive_entities": ["opcion_menu", "barra_salud"],
             "entities": [{"entity": "opcion_menu", "box": [0, 0, 1, 1]}],
-            "numeric": [{"field": "dinero", "min": 0, "max": 999999, "expected": 5}],
+            "numeric": [{"field": "dinero", "min": 0, "max": 999999, "expected": 5, "box": [0, 0, 1, 1]}],
         },
         other.sha256: {"exhaustive_entities": True},
     }}
@@ -605,6 +605,18 @@ def test_ocr_coverage_rejects_malformed_or_outside_boxes(audit, box):
     spec = {"field": "nivel", "min": 1, "max": 100, "expected": 7, "box": box}
     config = {"annotations": {frame.sha256: {"numeric": [spec]}}}
     with pytest.raises(ValueError, match="Caja OCR.*nivel.*fotograma 1"):
+        audit([row], config)
+
+
+@pytest.mark.parametrize(("kind", "spec"), [
+    ("numeric", {"field": "nivel", "min": 1, "max": 100, "expected": 7}),
+    ("text", {"field": "dialogo", "expected": "7"}),
+])
+def test_ocr_coverage_rejects_missing_boxes(audit, kind, spec):
+    frame = ScreenFrame(1, 16, 8, bytes(16 * 8 * 3))
+    row = VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True)
+    config = {"annotations": {frame.sha256: {kind: [spec]}}}
+    with pytest.raises(ValueError, match=f"Caja OCR.*{spec['field']}.*fotograma 1"):
         audit([row], config)
 
 

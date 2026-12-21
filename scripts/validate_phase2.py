@@ -89,25 +89,22 @@ def ocr_annotations(row, spec, kind):
         elif not isinstance(value, str) or not value.strip():
             raise ValueError(f"Texto de referencia vacío o inválido: {field}.")
         coords = item.get("box")
-        box = ()
-        if "box" in item:
-            error = f"Caja OCR inválida para {field} en el fotograma {row.frame.frame_number}."
-            if not isinstance(coords, (list, tuple)) or len(coords) != 4 or any(type(n) is not int for n in coords):
-                raise ValueError(error)
-            x, y, width, height = coords
-            if (x < 0 or y < 0 or width <= 0 or height <= 0
-                    or x + width > row.frame.width or y + height > row.frame.height):
-                raise ValueError(error)
-            box = tuple(coords)
+        error = f"Caja OCR inválida para {field} en el fotograma {row.frame.frame_number}."
+        if not isinstance(coords, (list, tuple)) or len(coords) != 4 or any(type(n) is not int for n in coords):
+            raise ValueError(error)
+        x, y, width, height = coords
+        if (x < 0 or y < 0 or width <= 0 or height <= 0
+                or x + width > row.frame.width or y + height > row.frame.height):
+            raise ValueError(error)
+        box = tuple(coords)
         instance = item.get("instance", box)
-        if box:
-            previous_value, previous_instance = annotations_by_box.setdefault((field, box), (value, instance))
-            if previous_value != value:
-                raise ValueError(f"Valores OCR contradictorios para {field} en el fotograma {row.frame.frame_number}.")
-            if previous_instance != instance:
-                raise ValueError(f"Instancias OCR contradictorias para {field} en el fotograma {row.frame.frame_number}.")
-            if boxes_by_instance.setdefault((field, instance), box) != box:
-                raise ValueError(f"Instancia OCR con varias cajas para {field} en el fotograma {row.frame.frame_number}.")
+        previous_value, previous_instance = annotations_by_box.setdefault((field, box), (value, instance))
+        if previous_value != value:
+            raise ValueError(f"Valores OCR contradictorios para {field} en el fotograma {row.frame.frame_number}.")
+        if previous_instance != instance:
+            raise ValueError(f"Instancias OCR contradictorias para {field} en el fotograma {row.frame.frame_number}.")
+        if boxes_by_instance.setdefault((field, instance), box) != box:
+            raise ValueError(f"Instancia OCR con varias cajas para {field} en el fotograma {row.frame.frame_number}.")
         key = (row.session, row.sequence, kind, field, instance, value)
         if key not in current:
             current.add(key)
