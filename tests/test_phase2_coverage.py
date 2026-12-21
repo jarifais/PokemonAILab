@@ -545,9 +545,17 @@ def test_ocr_coverage_counts_only_unambiguous_exact_references(audit):
         "text": [{"field": "dialogo", "box": [0, 0, 32, 8], "expected": "A"}],
         "numeric": [{"field": "nivel", "box": [0, 8, 24, 8], "expected": 178, "min": 0, "max": 999}],
     }}}
-    report = audit([glyph_row, test], config)["ocr"]
-    assert report["dialogo"]["missing_glyphs"] == ["A"]
-    assert report["nivel"]["missing_glyphs"] == ["7"]
+    report = audit([glyph_row, test], config)
+    assert report["ocr"]["dialogo"]["missing_glyphs"] == ["A"]
+    assert report["ocr"]["nivel"]["missing_glyphs"] == ["7"]
+    assert report["ocr_calibration"] == {
+        "unusable_references": [
+            {"index": 0, "character": "A"},
+            {"index": 1, "character": "1"},
+            {"index": 2, "character": "7"},
+        ],
+        "characters_without_exact_reference": ["7", "A"],
+    }
 
 
 def test_glyph_support_distinguishes_occurrences_samples_and_sequences(audit):

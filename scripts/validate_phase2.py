@@ -180,7 +180,9 @@ def coverage_matrix(corpus, config):
     entities[Entity.ITEM]["mask_coverage"] = item_mask_coverage(corpus, config)
     # El lector incluye el espacio en blanco y separa las líneas sin consultar el catálogo.
     training = {row.frame.sha256: row.frame for row in corpus if row.split == "entrenamiento"}
-    alphabet = {" ", "\n"} | build_ocr(config, training).exact_characters()
+    reader = build_ocr(config, training)
+    exact_characters = reader.exact_characters()
+    alphabet = {" ", "\n"} | exact_characters
     ocr = {
         field: {"samples": 0, "sequences": set(), "missing_glyphs": set(),
                 "samples_missing_glyphs": 0, "glyph_support": {}}
@@ -275,7 +277,7 @@ def coverage_matrix(corpus, config):
         field["missing_glyphs"] = sorted(field["missing_glyphs"])
         field["missing"] = field["samples"] == 0
     support = {scene: counts["frames"] for scene, counts in scenes.items()}
-    return {
+    report = {
         "scenes": scenes, "entities": entities, "ocr": ocr, "entity_review": review,
         "entity_diversity": {
             label: {
@@ -307,6 +309,18 @@ def coverage_matrix(corpus, config):
             "fields_missing_glyphs": [field for field, counts in ocr.items() if counts["missing_glyphs"]],
         },
     }
+    if glyphs := config.get("glyphs"):
+        unusable = []
+        for index, spec in enumerate(glyphs):
+            character = spec["character"]
+            reading = reader.read(training[spec["sha256"]], Box(*spec["box"]), max_errors=0)
+            if reading != character.rstrip():
+                unusable.append({"index": index, "character": character})
+        report["ocr_calibration"] = {
+            "unusable_references": unusable,
+            "characters_without_exact_reference": sorted({row["character"] for row in glyphs} - exact_characters),
+        }
+    return report
 
 
 def check_training_references(config, corpus):
