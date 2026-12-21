@@ -342,6 +342,8 @@ class ReplayEvidence:
             number = event["fotograma"]
             if type(number) is not int or number <= checkpoint.frame_number or number in wanted:
                 raise ValueError("Fotograma de reproducción inválido o duplicado.")
+            if "checkpoint_sha256" in event and event["checkpoint_sha256"] != checkpoint_hash:
+                raise ValueError("La captura no corresponde al checkpoint de la sesión.")
             wanted[number] = event["sha256"]
             is_context = event.get("context_only", False)
             if type(is_context) is not bool:
@@ -374,6 +376,8 @@ class ReplayEvidence:
         schedule, scheduled_end = _capture_timeline(steps, checkpoint.frame_number)
         if scheduled_end - checkpoint.frame_number != metadata["planned_frames"]:
             raise ValueError("La duración declarada no coincide con los pasos del plan de reproducción.")
+        if wanted and max(wanted) > scheduled_end:
+            raise ValueError("El manifiesto contiene una captura fuera de la duración del plan.")
         expected_final = set(schedule.values())
         final_frames = final_files.keys()
         if not final_frames <= expected_final <= final_frames | unclassified_frames:
@@ -409,7 +413,7 @@ class ReplayEvidence:
         with PyBoyEmulator(rom.path, mode=EmulatorMode.LABORATORY,
                            expected_rom_sha256=rom.sha256) as emulator:
             emulator.restore_checkpoint(checkpoint)
-            end = checkpoint.frame_number + metadata["planned_frames"]
+            end = scheduled_end
             for step in steps:
                 button, hold, wait = _step_timing(step)
                 stop = emulator.frame_number + wait + (hold + 1 if button else 0)

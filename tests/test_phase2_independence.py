@@ -377,3 +377,13 @@ def test_replay_checks_real_emulator_hash_and_button_timing(tmp_path, monkeypatc
         plan.write_text(json.dumps(dict(metadata, planned_frames=wrong_duration)), encoding="utf-8")
         with pytest.raises(ValueError, match="duración declarada"):
             phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)
+    plan.write_text(json.dumps(metadata), encoding="utf-8")
+    valid_entries = [dict(steps[0], sha256=context.sha256), steps[1]]
+    for bad_capture, message in (
+        (dict(fotograma=scored.frame_number + 1, sha256=context.sha256, context_only=True), "fuera de la duración"),
+        (dict(fotograma=context.frame_number + 1, sha256=context.sha256, checkpoint_sha256="0" * 64),
+         "captura.*checkpoint"),
+    ):
+        path.write_text("\n".join(map(json.dumps, [*valid_entries, bad_capture])), encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)
