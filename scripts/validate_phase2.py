@@ -670,7 +670,7 @@ def main():
             )
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         report["evaluation_error"] = str(error)
-        if args.coverage_only:
+        if args.coverage_only or args.freeze or (args.frozen and "freeze_sha256" not in report):
             return finish(1)
     try:
         report["human_isolation"] = human_isolation(storage)

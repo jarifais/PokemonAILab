@@ -70,6 +70,36 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
     assert "human_isolation" not in report and "regression" not in report
 
 
+@pytest.mark.parametrize(("flag", "error"), [
+    ("--freeze", "Declara los corpus consultados"),
+    ("--frozen", "freeze.json"),
+])
+def test_failed_freeze_stops_before_emulation_and_regressions(audit, tmp_path, monkeypatch, capsys, flag, error):
+    import validate_phase2 as validator
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("La congelación debe completarse antes de iniciar la evaluación.")
+
+    config = tmp_path / "config.json"
+    config.write_text('{"definitive": true}', encoding="utf-8")
+    freeze = tmp_path / "freeze.json"
+    frame = ScreenFrame(1, 1, 1, bytes(3))
+    rows = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True)]
+    monkeypatch.setenv("POKEMONAILAB_HOME", str(tmp_path))
+    monkeypatch.setattr(validator.sys, "argv", ["validate_phase2.py", str(tmp_path), str(config), flag, str(freeze)])
+    monkeypatch.setattr(validator, "read_corpus", lambda _: rows)
+    monkeypatch.setattr(validator, "evaluate", unexpected)
+    monkeypatch.setattr(validator, "human_isolation", unexpected)
+    monkeypatch.setattr(validator.subprocess, "run", unexpected)
+
+    assert validator.main() == 1
+    report = json.loads(Path(capsys.readouterr().out.strip()).read_text(encoding="utf-8"))
+    assert report["passed"] is False
+    assert error in report["evaluation_error"]
+    assert "human_isolation" not in report and "regression" not in report
+    assert not freeze.exists()
+
+
 def test_coverage_counts_only_reviewed_and_exhaustive_labels(audit):
     frame = ScreenFrame(1, 1, 1, b"\0\0\0")
     other = ScreenFrame(1, 1, 1, b"\xff\xff\xff")
