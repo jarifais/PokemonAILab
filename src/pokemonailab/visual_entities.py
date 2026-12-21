@@ -239,6 +239,10 @@ class SpanishGlyphReader:
         """Indica si se proporcionó la etiqueta, incluso cuando su forma es ambigua."""
         return character in self._labels
 
+    def exact_characters(self) -> frozenset[str]:
+        """Devuelve los caracteres con alguna máscara exacta y sin colisión."""
+        return frozenset(character for character in self._glyphs.values() if character != "�")
+
     def is_shared_enye(self, frame: ScreenFrame, cell: Box) -> bool:
         """Comprueba si la Ñ exacta usa el cuerpo de la n y carece de variante minúscula."""
         if (cell.width, cell.height) != (8, 8) or "ñ" in self._glyphs.values():

@@ -485,12 +485,27 @@ def test_equal_current_and_maximum_pp_are_separate_but_repeated_frames_are_not(a
     assert [localized_value(readings, field, None) for field in fields] == [None, 35]
 
 
+def glyph_sample(characters, patterns):
+    pixels = bytearray(b"\xff" * (8 * 8 * len(patterns) * 3))
+    for cell, pattern in enumerate(patterns):
+        if pattern is not None:
+            x = (cell * 8 + pattern) * 3
+            pixels[x:x + 3] = bytes(3)
+    frame = ScreenFrame(0, 8 * len(patterns), 8, bytes(pixels))
+    row = VisualSample(Scene.MENU, "entrenamiento", "calibracion", "casa", frame, "g1", True)
+    specs = [{"character": c, "sha256": frame.sha256, "box": [i * 8, 0, 8, 8]}
+             for i, c in enumerate(characters)]
+    return row, specs
+
+
 def test_coverage_reports_missing_glyphs_without_counting_duplicates_or_unreviewed_frames(audit):
     frames = [ScreenFrame(i, 32, 24, bytes([i]) * (32 * 24 * 3)) for i in range(3)]
     rows = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", f, "s1", i < 2)
             for i, f in enumerate(frames)]
+    glyph_row, glyphs = glyph_sample("Ao1Áó2", range(6))
+    rows.append(glyph_row)
     config = {
-        "glyphs": [{"character": c} for c in "Ao1"],
+        "glyphs": glyphs[:3],
         "annotations": {
             f.sha256: {
                 "text": [{"field": "dialogo", "box": [0, 0, 24, 16],
@@ -513,13 +528,26 @@ def test_coverage_reports_missing_glyphs_without_counting_duplicates_or_unreview
     assert report["ocr"]["dinero"]["missing_glyphs"] == []
     assert report["ocr"]["dinero"]["glyph_support"] == {}
     assert report["ocr"]["dinero"]["missing"]
-    config["glyphs"].extend({"character": c} for c in "Áó2")
+    config["glyphs"].extend(glyphs[3:])
     complete = audit(rows, config)
     assert not complete["gaps"]["fields_missing_glyphs"]
     assert complete["ocr"]["dialogo"]["samples"] == 1
     assert complete["ocr"]["dialogo"]["samples_missing_glyphs"] == 0
     assert complete["ocr"]["dialogo"]["glyph_support"] == report["ocr"]["dialogo"]["glyph_support"]
     json.dumps(complete)
+
+
+def test_ocr_coverage_counts_only_unambiguous_exact_references(audit):
+    glyph_row, glyphs = glyph_sample("A1718", [None, 0, 0, 1, 2])
+    frame = ScreenFrame(1, 32, 24, bytes(32 * 24 * 3))
+    test = VisualSample(Scene.MENU, "prueba", "prueba", "ciudad", frame, "s1", True)
+    config = {"glyphs": glyphs, "annotations": {frame.sha256: {
+        "text": [{"field": "dialogo", "box": [0, 0, 32, 8], "expected": "A"}],
+        "numeric": [{"field": "nivel", "box": [0, 8, 24, 8], "expected": 178, "min": 0, "max": 999}],
+    }}}
+    report = audit([glyph_row, test], config)["ocr"]
+    assert report["dialogo"]["missing_glyphs"] == ["A"]
+    assert report["nivel"]["missing_glyphs"] == ["7"]
 
 
 def test_glyph_support_distinguishes_occurrences_samples_and_sequences(audit):

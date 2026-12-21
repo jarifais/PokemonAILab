@@ -179,7 +179,8 @@ def coverage_matrix(corpus, config):
         entities[Entity.NPC].setdefault("detectors", []).append("segmentacion")
     entities[Entity.ITEM]["mask_coverage"] = item_mask_coverage(corpus, config)
     # El lector incluye el espacio en blanco y separa las líneas sin consultar el catálogo.
-    alphabet = {" ", "\n"} | {entry["character"] for entry in config.get("glyphs", [])}
+    training = {row.frame.sha256: row.frame for row in corpus if row.split == "entrenamiento"}
+    alphabet = {" ", "\n"} | build_ocr(config, training).exact_characters()
     ocr = {
         field: {"samples": 0, "sequences": set(), "missing_glyphs": set(),
                 "samples_missing_glyphs": 0, "glyph_support": {}}
@@ -335,6 +336,13 @@ def check_training_references(config, corpus):
             check(f"{label}[{index}]", spec, glyph=label == "glyphs")
 
 
+def build_ocr(config, training):
+    return SpanishGlyphReader(
+        (row["character"], training[row["sha256"]], Box(*row["box"]))
+        for row in config.get("glyphs", [])
+    )
+
+
 def build_reader(config, training):
     def frame(row):
         return training[row["sha256"]]
@@ -353,9 +361,7 @@ def build_reader(config, training):
         masked=((Entity(row["entity"]), frame(row), box(row), bytes.fromhex(row["mask"]))
                 for row in templates if "mask" in row),
     )
-    ocr = SpanishGlyphReader(
-        (row["character"], frame(row), box(row)) for row in config.get("glyphs", [])
-    )
+    ocr = build_ocr(config, training)
     terrain = config.get("terrain", [])
     tiles = TileTerrainRecognizer((row["appearance"], frame(row), box(row)) for row in terrain) if terrain else None
     background = config.get("sprite_background", [])
