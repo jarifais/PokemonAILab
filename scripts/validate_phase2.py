@@ -431,6 +431,7 @@ def evaluate(corpus, config, context=None):
     negatives = Counter()
     exhaustive_frames = Counter()
     numeric = []
+    numeric_failures = []
     text = []
     numeric_by_field = defaultdict(list)
     text_by_field = defaultdict(list)
@@ -477,7 +478,14 @@ def evaluate(corpus, config, context=None):
                 else:
                     negatives[label] += 1
         for item in numeric_specs:
-            pair = (localized_value(state.numeric, item, None), item["expected"])
+            actual = localized_value(state.numeric, item, None)
+            pair = (actual, item["expected"])
+            if actual != item["expected"]:
+                numeric_failures.append({
+                    "session": row.session, "sequence": row.sequence, "frame": frame.frame_number,
+                    "field": item["field"], "box": item["box"],
+                    "reason": "abstention" if actual is None else "incorrect",
+                })
             numeric.append(pair)
             numeric_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
@@ -504,6 +512,7 @@ def evaluate(corpus, config, context=None):
             and metric["recall"] is not None and metric["recall"] >= 0.9
         )
     ocr = text_metrics(text, numeric)
+    ocr["numeric_failures"] = numeric_failures
     ocr["field_support"] = dict(fields)
     ocr["by_field"] = {
         field: text_metrics(text_by_field[field], numeric_by_field[field])
