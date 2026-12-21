@@ -25,11 +25,11 @@ def optional_digest(path):
         return None
 
 
-def snapshot(root, rows, context):
+def snapshot(root, rows, context, *, manifest_data=None):
     context_manifest = root / "context" / "manifest.jsonl"
     replay_manifest = root / "replays.json"
     return {
-        "manifest": digest(root / "manifest.jsonl"),
+        "manifest": digest(root / "manifest.jsonl") if manifest_data is None else hashlib.sha256(manifest_data).hexdigest(),
         "context_manifest": optional_digest(context_manifest),
         "replay_manifest": optional_digest(replay_manifest),
         "frames": [row.frame.sha256 for row in rows],
@@ -38,7 +38,7 @@ def snapshot(root, rows, context):
     }
 
 
-def build_freeze(root, config, rows, context, previous, *, config_data=None):
+def build_freeze(root, config, rows, context, previous, *, config_data=None, manifest_data=None):
     root = LocalStorage(root).root
     config = Path(config).resolve()
     LocalStorage(config.parent)
@@ -80,7 +80,8 @@ def build_freeze(root, config, rows, context, previous, *, config_data=None):
     history = {}
     for location in previous:
         prior = LocalStorage(location).root
-        older = read_corpus(prior)
+        older_manifest = (prior / "manifest.jsonl").read_bytes()
+        older = read_corpus(prior, manifest_data=older_manifest)
         older_context = read_context(prior, [row for row in older if row.split == "prueba"])
         if any(row.session in test_sessions or row.location in test_locations
                or row.sequence in test_sequences or row.checkpoint_sha256 in test_checkpoints for row in older):
@@ -90,7 +91,10 @@ def build_freeze(root, config, rows, context, previous, *, config_data=None):
         older_frames.extend((key, frame) for key, sequence in older_context.items() for frame in sequence.values())
         if any(overlaps(key, frame, older_evidence) for key, frame in older_frames):
             raise ValueError("La prueba comparte fotogramas exactos o similares con el historial declarado.")
-        history[str(prior)] = {**snapshot(prior, older, older_context), "replays": older_evidence.fingerprints}
+        history[str(prior)] = {
+            **snapshot(prior, older, older_context, manifest_data=older_manifest),
+            "replays": older_evidence.fingerprints,
+        }
     sources = [*sorted((ROOT / "src/pokemonailab").rglob("*.py")),
                ROOT / "scripts/validate_phase2.py", ROOT / "scripts/benchmark_vision.py",
                ROOT / "scripts/record_vision.py", ROOT / "scripts/lab_visibility.py",
@@ -99,17 +103,20 @@ def build_freeze(root, config, rows, context, previous, *, config_data=None):
         "version": 2,
         "config_sha256": hashlib.sha256(config_data if config_data is not None else config.read_bytes()).hexdigest(),
         "sources_sha256": {path.relative_to(ROOT).as_posix(): digest(path) for path in sources},
-        "corpus": snapshot(root, rows, context),
+        "corpus": snapshot(root, rows, context, manifest_data=manifest_data),
         "replays": test_evidence.fingerprints,
         "previous": history,
     }
 
 
-def verify_freeze(path, root, config, rows, context, *, config_data=None):
+def verify_freeze(path, root, config, rows, context, *, config_data=None, manifest_data=None):
     path = Path(path).resolve()
     LocalStorage(path.parent)
     data = path.read_bytes()
     frozen = json.loads(data.decode("utf-8"), object_pairs_hook=unique_json_keys)
-    if build_freeze(root, config, rows, context, frozen["previous"], config_data=config_data) != frozen:
+    current = build_freeze(
+        root, config, rows, context, frozen["previous"], config_data=config_data, manifest_data=manifest_data
+    )
+    if current != frozen:
         raise ValueError("Cambió el corpus, la configuración, el historial o el código congelado.")
     return hashlib.sha256(data).hexdigest()

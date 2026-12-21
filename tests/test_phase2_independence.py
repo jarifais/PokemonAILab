@@ -140,7 +140,8 @@ def test_replay_manifest_rejects_invalid_sequence_references(tmp_path, monkeypat
         ReplayEvidence(root, rows)
 
 
-def test_frozen_evaluation_checks_the_config_it_actually_loaded(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("replaced_input", ["config", "manifest"])
+def test_frozen_evaluation_checks_the_inputs_it_actually_loaded(tmp_path, monkeypatch, capsys, replaced_input):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     import validate_phase2 as validator
 
@@ -152,14 +153,23 @@ def test_frozen_evaluation_checks_the_config_it_actually_loaded(tmp_path, monkey
     config.write_bytes(original)
     freeze = tmp_path / "freeze.json"
     freeze.write_text(json.dumps(validator.build_freeze(reserved, config, rows, {}, [history])), encoding="utf-8")
-    config.write_bytes(b'{"definitive": false}')
+    manifest = reserved / "manifest.jsonl"
+    original_manifest = manifest.read_bytes()
+    if replaced_input == "config":
+        config.write_bytes(b'{"definitive": false}')
+    else:
+        manifest.write_bytes(original_manifest.replace(b'"mapa"', b'"dialogo"'))
 
-    def replace_after_loading(loaded, _):
-        assert loaded["definitive"] is False
-        config.write_bytes(original)
+    def replace_after_loading(loaded_config, loaded_rows):
+        if replaced_input == "config":
+            assert loaded_config["definitive"] is False
+            config.write_bytes(original)
+        else:
+            assert loaded_rows[0].scene.value == "dialogo"
+            manifest.write_bytes(original_manifest)
 
     def unexpected(*args, **kwargs):
-        pytest.fail("La configuración cargada no coincide con la congelada.")
+        pytest.fail("Los datos cargados no coinciden con la congelación.")
 
     monkeypatch.setenv("POKEMONAILAB_HOME", str(tmp_path))
     monkeypatch.setattr(validator.sys, "argv", ["validate_phase2.py", str(reserved), str(config), "--frozen", str(freeze)])

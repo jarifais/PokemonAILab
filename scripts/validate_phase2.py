@@ -666,7 +666,9 @@ def main():
         return code
 
     try:
-        corpus = read_corpus(args.corpus)
+        root = LocalStorage(args.corpus).root
+        manifest_data = (root / "manifest.jsonl").read_bytes()
+        corpus = read_corpus(root, manifest_data=manifest_data)
         report["corpus"] = {split: sum(row.split == split for row in corpus) for split in SPLITS}
         report["integrity"] = all(report["corpus"].values())
         try:
@@ -678,21 +680,23 @@ def main():
             raise ValueError("La configuración debe ser un objeto JSON.")
         report["definitive"] = config.get("definitive") is True
         check_training_references(config, corpus)
-        context = read_context(args.corpus.resolve(), [row for row in corpus if row.split == "prueba"])
+        context = read_context(root, [row for row in corpus if row.split == "prueba"])
         report["coverage"] = coverage_matrix(corpus, config)
         if args.coverage_only:
             return finish(0)
         if args.freeze:
             destination = args.freeze.resolve()
             LocalStorage(destination.parent)
-            frozen = build_freeze(args.corpus, args.config, corpus, context, args.previous, config_data=config_data)
+            frozen = build_freeze(
+                root, args.config, corpus, context, args.previous, config_data=config_data, manifest_data=manifest_data
+            )
             with destination.open("x", encoding="utf-8") as file:
                 json.dump(frozen, file, ensure_ascii=False, indent=2)
             print(destination)
             return 0
         if args.frozen:
             report["freeze_sha256"] = verify_freeze(
-                args.frozen, args.corpus, args.config, corpus, context, config_data=config_data
+                args.frozen, root, args.config, corpus, context, config_data=config_data, manifest_data=manifest_data
             )
         report.update(evaluate(corpus, config, context))
         for label, metrics in report["entities"].items():

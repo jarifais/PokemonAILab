@@ -31,7 +31,7 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
     frame = ScreenFrame(1, 1, 1, bytes(3))
     training = ScreenFrame(1, 160, 144, b"\xff" * (160 * 144 * 3))
 
-    def read(_):
+    def read(_, *, manifest_data):
         if failure == "manifest":
             raise PermissionError("Acceso denegado al manifiesto")
         return [
@@ -67,6 +67,7 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
 
         monkeypatch.setattr(Path, "stat", stat)
     monkeypatch.setenv("POKEMONAILAB_HOME", str(tmp_path))
+    (tmp_path / "manifest.jsonl").touch()
     monkeypatch.setattr(validator.sys, "argv", ["validate_phase2.py", str(tmp_path), str(config), "--coverage-only"])
     monkeypatch.setattr(validator, "read_corpus", read)
     monkeypatch.setattr(validator, "human_isolation", unexpected)
@@ -109,7 +110,8 @@ def test_failed_freeze_stops_before_emulation_and_regressions(audit, tmp_path, m
     rows = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True)]
     monkeypatch.setenv("POKEMONAILAB_HOME", str(tmp_path))
     monkeypatch.setattr(validator.sys, "argv", ["validate_phase2.py", str(tmp_path), str(config), flag, str(freeze)])
-    monkeypatch.setattr(validator, "read_corpus", lambda _: rows)
+    (tmp_path / "manifest.jsonl").touch()
+    monkeypatch.setattr(validator, "read_corpus", lambda _, **kwargs: rows)
     monkeypatch.setattr(validator, "evaluate", unexpected)
     monkeypatch.setattr(validator, "human_isolation", unexpected)
     monkeypatch.setattr(validator.subprocess, "run", unexpected)

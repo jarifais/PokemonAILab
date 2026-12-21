@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 
 from .emulators import ScreenFrame
@@ -56,7 +57,7 @@ def _signature(frame: ScreenFrame) -> int:
     return bits
 
 
-def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
+def read_corpus(root: Path, *, near_distance: int = 6, manifest_data: bytes | None = None) -> list[VisualSample]:
     """Valida el manifiesto UTF-8 y rechaza fugas detectadas antes de usarlo."""
     if not 0 <= near_distance <= 128:
         raise ValueError("Distancia perceptual inválida.")
@@ -69,7 +70,10 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
     signatures: list[tuple[str, str, int]] = []
     seen: set[str] = set()
     seen_times: set[tuple[str, str, int]] = set()
-    with (root / "manifest.jsonl").open(encoding="utf-8") as file:
+    manifest = (root / "manifest.jsonl").open(encoding="utf-8") if manifest_data is None else StringIO(
+        manifest_data.decode("utf-8"), newline=None
+    )
+    with manifest as file:
         for line_number, line in enumerate(file, 1):
             try:
                 row = json.loads(line, object_pairs_hook=unique_json_keys)
