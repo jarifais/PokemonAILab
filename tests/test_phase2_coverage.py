@@ -219,6 +219,30 @@ def test_ocr_evaluation_does_not_reuse_one_reading_for_two_boxes(audit, monkeypa
     assert [failure["localization"] for failure in ocr["numeric_failures"]] == ["contested_reading"] * 2
 
 
+def test_repeated_ocr_annotation_keeps_its_box_in_matching(audit, monkeypatch):
+    from types import SimpleNamespace
+    import validate_phase2 as validator
+    from pokemonailab.visual_entities import Box
+
+    frames = [ScreenFrame(i, 16, 8, bytes([i]) * (16 * 8 * 3)) for i in (0, 1)]
+    rows = [VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True) for frame in frames]
+    reading = SimpleNamespace(name="pp", box=Box(0, 0, 16, 8), value=8)
+    state = SimpleNamespace(entities=[], scene=SimpleNamespace(scene=Scene.MENU), numeric=[reading])
+    reader = SimpleNamespace(model=SimpleNamespace(reset=lambda: None, max_gap=32), observe=lambda _: state)
+    monkeypatch.setattr(validator, "build_reader", lambda *_: reader)
+    repeated = dict(field="pp", expected=8, min=0, max=99, box=[0, 0, 16, 8])
+    new = dict(repeated, box=[0, 0, 8, 8])
+    for ordering in ([repeated, new], [new, repeated], [repeated, repeated, new]):
+        config = {"annotations": {
+            frames[0].sha256: {"numeric": [repeated]},
+            frames[1].sha256: {"numeric": ordering},
+        }}
+        ocr = validator.evaluate(rows, config)["ocr"]
+        assert ocr["numeric_fields"] == 2
+        assert ocr["numeric_accuracy"] == .5
+        assert [failure["localization"] for failure in ocr["numeric_failures"]] == ["contested_reading"]
+
+
 def test_ocr_localization_distinguishes_absence_tie_and_empty_reading(audit):
     from types import SimpleNamespace
     from pokemonailab.visual_entities import Box

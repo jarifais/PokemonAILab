@@ -73,11 +73,12 @@ def entity_annotations(frame, spec):
     return scope, expected
 
 
-def unseen_ocr(row, spec, kind, seen):
-    """Valida las referencias y cuenta una lectura por valor y campo en cada secuencia."""
+def ocr_annotations(row, spec, kind):
+    """Valida las referencias y emite una entrada por lectura del fotograma."""
     allowed = NUMERIC_FIELDS if kind == "numeric" else TEXT_FIELDS
     annotations_by_box = {}
     boxes_by_instance = {}
+    current = set()
     for item in spec.get(kind, []):
         field, value = item["field"], item["expected"]
         if field not in allowed:
@@ -108,6 +109,14 @@ def unseen_ocr(row, spec, kind, seen):
             if boxes_by_instance.setdefault((field, instance), box) != box:
                 raise ValueError(f"Instancia OCR con varias cajas para {field} en el fotograma {row.frame.frame_number}.")
         key = (row.session, row.sequence, kind, field, instance, value)
+        if key not in current:
+            current.add(key)
+            yield item, key
+
+
+def unseen_ocr(row, spec, kind, seen):
+    """Cuenta una lectura por valor y campo en cada secuencia."""
+    for item, key in ocr_annotations(row, spec, kind):
         if key not in seen:
             seen.add(key)
             yield item
@@ -445,6 +454,15 @@ def unique_ocr_readings(readings, items, default):
                 yield item, default, "contested_reading"
 
 
+def scored_ocr_readings(readings, annotations, default, seen):
+    items = [item for item, _ in annotations]
+    matches = unique_ocr_readings(readings, items, default)
+    for (_, key), match in zip(annotations, matches, strict=True):
+        if key not in seen:
+            seen.add(key)
+            yield match
+
+
 def localized_value(readings, item, default):
     return localized_reading(readings, item, default)[0]
 
@@ -499,7 +517,7 @@ def evaluate(corpus, config, context=None):
                         else "without_context"] += 1
         spec = annotations.get(row.frame.sha256, {}) if row.reviewed else {}
         scope, expected = entity_annotations(row.frame, spec)
-        numeric_specs = tuple(unseen_ocr(row, spec, "numeric", seen_ocr))
+        numeric_specs = tuple(ocr_annotations(row, spec, "numeric"))
         start = time.perf_counter_ns()
         state = reader.observe(row.frame)
         latency.append((time.perf_counter_ns() - start) / 1e6)
@@ -521,7 +539,7 @@ def evaluate(corpus, config, context=None):
                 else:
                     negatives[label] += 1
         if numeric_specs:
-            numeric_matches = unique_ocr_readings(state.numeric, numeric_specs, None)
+            numeric_matches = scored_ocr_readings(state.numeric, numeric_specs, None, seen_ocr)
         else:
             numeric_matches = ()
         for item, actual, localization in numeric_matches:
@@ -531,9 +549,9 @@ def evaluate(corpus, config, context=None):
             numeric.append(pair)
             numeric_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
-        text_specs = tuple(unseen_ocr(row, spec, "text", seen_ocr))
+        text_specs = tuple(ocr_annotations(row, spec, "text"))
         if text_specs:
-            text_matches = unique_ocr_readings(state.located_text, text_specs, "")
+            text_matches = scored_ocr_readings(state.located_text, text_specs, "", seen_ocr)
         else:
             text_matches = ()
         for item, actual, localization in text_matches:
