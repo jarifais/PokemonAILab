@@ -18,7 +18,8 @@ def audit(monkeypatch):
 
 
 @pytest.mark.parametrize("failure", [
-    None, "manifest", "config", "context", "context_denied", "glyph_from_test", "glyph_missing",
+    None, "manifest", "config", "config_duplicate", "config_root", "context", "context_denied",
+    "glyph_from_test", "glyph_missing",
     "glyph_outside", "glyph_size", "glyph_label",
 ])
 def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, monkeypatch, capsys, failure):
@@ -42,7 +43,12 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
     glyph_sha = {"glyph_from_test": frame.sha256, "glyph_missing": "0" * 64}.get(failure, training.sha256)
     box = {"glyph_outside": [156, 0, 8, 8], "glyph_size": [0, 0, 7, 8]}.get(failure, [152, 136, 8, 8])
     spec = {"glyphs": [{"character": "77" if failure == "glyph_label" else "7", "sha256": glyph_sha, "box": box}]}
-    config.write_text("{" if failure == "config" else json.dumps(spec), encoding="utf-8")
+    invalid_configs = {
+        "config": "{",
+        "config_duplicate": '{"annotations": {"sample": {}, "sample": {"exhaustive_entities": true}}}',
+        "config_root": "[]",
+    }
+    config.write_text(invalid_configs.get(failure, json.dumps(spec)), encoding="utf-8")
     if failure == "context":
         directory = tmp_path / "context"
         directory.mkdir()
@@ -75,6 +81,10 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
         assert "contexto duplicado" in report["evaluation_error"]
     if failure == "context_denied":
         assert "Acceso denegado al manifiesto de contexto" in report["evaluation_error"]
+    if failure == "config_duplicate":
+        assert "Clave duplicada" in report["evaluation_error"] and "sample" in report["evaluation_error"]
+    if failure == "config_root":
+        assert "La configuración debe ser un objeto JSON" in report["evaluation_error"]
     if failure in ("glyph_from_test", "glyph_missing"):
         assert "glyphs[0]" in report["evaluation_error"] and "entrenamiento" in report["evaluation_error"]
     if failure in ("glyph_outside", "glyph_size", "glyph_label"):
