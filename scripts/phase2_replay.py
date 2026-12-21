@@ -26,6 +26,11 @@ def _step_timing(step):
 
 def capture_schedule(steps, *, start_frame=0):
     """Relaciona cada paso con captura con su fotograma final en la rama principal."""
+    schedule, _ = _capture_timeline(steps, start_frame)
+    return schedule
+
+
+def _capture_timeline(steps, start_frame):
     if type(start_frame) is not int or start_frame < 0:
         raise ValueError("Fotograma inicial inválido.")
     schedule = {}
@@ -35,7 +40,7 @@ def capture_schedule(steps, *, start_frame=0):
         number += wait + (hold + 1 if button else 0)
         if step.get("captura") is True:
             schedule[index] = number
-    return schedule
+    return schedule, number
 
 
 def match_plan_captures(steps, frames, *, start_frame=0):
@@ -359,7 +364,10 @@ class ReplayEvidence:
                 or type(extra) is not int or not 0 <= extra <= metadata["planned_frames"]
                 or not 1 <= metadata["planned_frames"] + extra <= 120000):
             raise ValueError("El plan de reproducción excede el presupuesto.")
-        expected_final = set(capture_schedule(steps, start_frame=checkpoint.frame_number).values())
+        schedule, scheduled_end = _capture_timeline(steps, checkpoint.frame_number)
+        if scheduled_end - checkpoint.frame_number != metadata["planned_frames"]:
+            raise ValueError("La duración declarada no coincide con los pasos del plan de reproducción.")
+        expected_final = set(schedule.values())
         final_frames = final_files.keys()
         if not final_frames <= expected_final <= final_frames | unclassified_frames:
             raise ValueError("Las capturas finales del manifiesto no coinciden con los pasos del plan.")

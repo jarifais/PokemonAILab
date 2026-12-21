@@ -364,3 +364,16 @@ def test_replay_checks_real_emulator_hash_and_button_timing(tmp_path, monkeypatc
     path.write_text("\n".join([ambiguous, json.dumps(steps[1])]), encoding="utf-8")
     with pytest.raises(ValueError, match="Clave duplicada.*sha256"):
         phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)
+
+    path.write_text("\n".join(map(json.dumps, [dict(steps[0], sha256=context.sha256), steps[1]])), encoding="utf-8")
+    plan = tmp_path / "session.json"
+    metadata = json.loads(plan.read_text(encoding="utf-8"))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Una duración incoherente debe rechazarse antes de abrir la ROM.")
+
+    monkeypatch.setattr(phase2_replay, "locate_red", forbidden)
+    for wrong_duration in (9, 11):
+        plan.write_text(json.dumps(dict(metadata, planned_frames=wrong_duration)), encoding="utf-8")
+        with pytest.raises(ValueError, match="duración declarada"):
+            phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)
