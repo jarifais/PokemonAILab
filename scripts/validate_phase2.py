@@ -17,7 +17,7 @@ from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, ModeError, 
 from pokemonailab.perception import Scene
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
-from pokemonailab.visual_corpus import SPLITS, read_corpus
+from pokemonailab.visual_corpus import SPLITS, read_corpus, unique_json_keys
 from pokemonailab.visual_entities import (
     Box, Entity, EntityRecognizer, SpanishGlyphReader, entity_metrics, luma, text_metrics,
 )
@@ -38,15 +38,6 @@ MIN_POSITIVES = 20
 MIN_POSITIVE_SEQUENCES = 2
 MIN_TEST_LOCATIONS = 2
 UNKNOWN_LOCATION = "sin-localizar"
-
-
-def unique_config_keys(pairs):
-    config = {}
-    for key, value in pairs:
-        if key in config:
-            raise ValueError(f"Clave duplicada en la configuración: {key!r}.")
-        config[key] = value
-    return config
 
 
 def entity_annotations(frame, spec):
@@ -678,7 +669,10 @@ def main():
         corpus = read_corpus(args.corpus)
         report["corpus"] = {split: sum(row.split == split for row in corpus) for split in SPLITS}
         report["integrity"] = all(report["corpus"].values())
-        config = json.loads(args.config.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_config_keys)
+        try:
+            config = json.loads(args.config.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_json_keys)
+        except ValueError as error:
+            raise ValueError(f"Configuración visual inválida. {error}") from error
         if not isinstance(config, dict):
             raise ValueError("La configuración debe ser un objeto JSON.")
         report["definitive"] = config.get("definitive") is True

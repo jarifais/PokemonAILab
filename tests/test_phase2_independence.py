@@ -49,6 +49,29 @@ def test_corpus_rejects_two_images_at_same_time_in_one_sequence(tmp_path):
         read_corpus(tmp_path)
 
 
+@pytest.mark.parametrize("manifest_kind", ["corpus", "contexto"])
+def test_visual_manifests_reject_duplicate_keys(tmp_path, manifest_kind):
+    root = tmp_path / "reserved"
+    rows = make_corpus(root, graphics(1))
+    frame = rows[0].frame
+    corpus_manifest = root / "manifest.jsonl"
+    if manifest_kind == "corpus":
+        line = corpus_manifest.read_text(encoding="utf-8")
+        corpus_manifest.write_text('{"fotograma": 1, ' + line[1:], encoding="utf-8")
+        with pytest.raises(ValueError, match="Manifiesto.*línea 1.*Clave duplicada.*fotograma"):
+            read_corpus(root)
+    else:
+        folder = root / "context"
+        folder.mkdir()
+        (folder / "frame.rgb").write_bytes(frame.rgb)
+        entry = dict(sesion=rows[0].session, secuencia=rows[0].sequence,
+                     fotograma=frame.frame_number, sha256=frame.sha256, archivo="frame.rgb")
+        line = '{"fotograma": 1, ' + json.dumps(entry)[1:]
+        (folder / "manifest.jsonl").write_text(line + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="contexto.*línea 1.*Clave duplicada.*fotograma"):
+            read_context(root, rows)
+
+
 def test_context_rejects_repeated_entry_for_scored_frame(tmp_path):
     root = tmp_path / "reserved"
     rows = make_corpus(root, graphics(1))

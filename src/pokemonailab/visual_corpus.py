@@ -13,6 +13,16 @@ from .storage import LocalStorage
 SPLITS = ("entrenamiento", "validacion", "prueba")
 
 
+def unique_json_keys(pairs):
+    """Construye un objeto JSON sin permitir que una clave oculte otra."""
+    data = {}
+    for key, value in pairs:
+        if key in data:
+            raise ValueError(f"Clave duplicada: {key!r}.")
+        data[key] = value
+    return data
+
+
 @dataclass(frozen=True, slots=True)
 class VisualSample:
     scene: Scene
@@ -62,7 +72,7 @@ def read_corpus(root: Path, *, near_distance: int = 6) -> list[VisualSample]:
     with (root / "manifest.jsonl").open(encoding="utf-8") as file:
         for line_number, line in enumerate(file, 1):
             try:
-                row = json.loads(line)
+                row = json.loads(line, object_pairs_hook=unique_json_keys)
                 split = row["split"]
                 session = row["sesion"].strip().casefold()
                 location = row["ubicacion"].strip().casefold()

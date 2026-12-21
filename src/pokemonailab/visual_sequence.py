@@ -5,6 +5,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .emulators import ScreenFrame
+from .visual_corpus import unique_json_keys
 
 
 def sequence_key(sample):
@@ -28,7 +29,10 @@ def read_context(root: Path, test):
     seen = set()
     with manifest.open(encoding="utf-8") as file:
         for line_number, line in enumerate(file, 1):
-            row = json.loads(line)
+            try:
+                row = json.loads(line, object_pairs_hook=unique_json_keys)
+            except ValueError as error:
+                raise ValueError(f"Manifiesto de contexto, línea {line_number}: {error}") from error
             key = row["sesion"], row["secuencia"]
             number = row["fotograma"]
             if key not in scored or type(number) is not int or not 0 <= number <= max(scored[key]):
