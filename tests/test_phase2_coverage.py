@@ -194,6 +194,31 @@ def test_ocr_failures_identify_frame_and_region(audit, monkeypatch):
     ]
 
 
+def test_ocr_evaluation_does_not_reuse_one_reading_for_two_boxes(audit, monkeypatch):
+    from types import SimpleNamespace
+    import validate_phase2 as validator
+    from pokemonailab.visual_entities import Box
+
+    frame = ScreenFrame(1, 16, 8, bytes(16 * 8 * 3))
+    row = VisualSample(Scene.MENU, "prueba", "a", "ciudad", frame, "s1", True)
+    state = SimpleNamespace(entities=[], scene=SimpleNamespace(scene=Scene.MENU),
+                            numeric=[SimpleNamespace(name="pp", box=Box(0, 0, 16, 8), value=8)])
+    reader = SimpleNamespace(model=SimpleNamespace(reset=lambda: None, max_gap=32), observe=lambda _: state)
+    monkeypatch.setattr(validator, "build_reader", lambda *_: reader)
+    labels = [dict(field="pp", expected=8, min=0, max=99, box=[0, 0, width, 8]) for width in (8, 16)]
+    for ordering in (labels, labels[::-1]):
+        ocr = validator.evaluate([row], {"annotations": {frame.sha256: {"numeric": ordering}}})["ocr"]
+        assert ocr["numeric_accuracy"] == .5
+        assert ocr["numeric_failures"] == [
+            {"session": "a", "sequence": "s1", "frame": 1, "field": "pp", "box": [0, 0, 8, 8],
+             "reason": "abstention", "localization": "contested_reading"},
+        ]
+    labels[1]["box"] = [8, 0, 8, 8]
+    ocr = validator.evaluate([row], {"annotations": {frame.sha256: {"numeric": labels}}})["ocr"]
+    assert ocr["numeric_accuracy"] == 0
+    assert [failure["localization"] for failure in ocr["numeric_failures"]] == ["contested_reading"] * 2
+
+
 def test_ocr_localization_distinguishes_absence_tie_and_empty_reading(audit):
     from types import SimpleNamespace
     from pokemonailab.visual_entities import Box

@@ -406,18 +406,43 @@ def build_reader(config, training):
     return VisualStateReader(model, geometry, entities=labels, ocr=ocr, temporal=True, terrain=tiles, sprites=sprites)
 
 
-def localized_reading(readings, item, default):
+def reading_match(readings, item):
     target = Box(*item["box"])
-    overlaps = [(candidate.box.iou(target), candidate) for candidate in readings
+    overlaps = [(candidate.box.iou(target), index) for index, candidate in enumerate(readings)
                 if candidate.name == item["field"]]
     best = max(overlaps, key=lambda match: match[0], default=None)
     if best is None:
-        return default, "no_field"
+        return None, "no_field"
     if best[0] < .5:
-        return default, "low_overlap"
+        return None, "low_overlap"
     if sum(score == best[0] for score, _ in overlaps) != 1:
-        return default, "tied_overlap"
-    return best[1].value, "matched"
+        return None, "tied_overlap"
+    return best, "matched"
+
+
+def localized_reading(readings, item, default):
+    match, status = reading_match(readings, item)
+    return (default if match is None else readings[match[1]].value), status
+
+
+def unique_ocr_readings(readings, items, default):
+    """Asigna una lectura al candidato con mayor solapamiento si es único."""
+    matches = [reading_match(readings, item) for item in items]
+    contenders = defaultdict(list)
+    for match, _ in matches:
+        if match is not None:
+            score, index = match
+            contenders[index].append(score)
+    for item, (match, status) in zip(items, matches, strict=True):
+        if match is None:
+            yield item, default, status
+        else:
+            score, index = match
+            scores = contenders[index]
+            if score == max(scores) and scores.count(score) == 1:
+                yield item, readings[index].value, status
+            else:
+                yield item, default, "contested_reading"
 
 
 def localized_value(readings, item, default):
@@ -495,16 +520,23 @@ def evaluate(corpus, config, context=None):
                         positives[label].add(key)
                 else:
                     negatives[label] += 1
-        for item in numeric_specs:
-            actual, localization = localized_reading(state.numeric, item, None)
+        if numeric_specs:
+            numeric_matches = unique_ocr_readings(state.numeric, numeric_specs, None)
+        else:
+            numeric_matches = ()
+        for item, actual, localization in numeric_matches:
             pair = (actual, item["expected"])
             if actual != item["expected"]:
                 numeric_failures.append(ocr_failure(row, item, abstained=actual is None, localization=localization))
             numeric.append(pair)
             numeric_by_field[item["field"]].append(pair)
             fields[item["field"]] += 1
-        for item in unseen_ocr(row, spec, "text", seen_ocr):
-            actual, localization = localized_reading(state.located_text, item, "")
+        text_specs = tuple(unseen_ocr(row, spec, "text", seen_ocr))
+        if text_specs:
+            text_matches = unique_ocr_readings(state.located_text, text_specs, "")
+        else:
+            text_matches = ()
+        for item, actual, localization in text_matches:
             pair = (actual, item["expected"])
             if actual != item["expected"]:
                 text_failures.append(ocr_failure(row, item, abstained=actual == "", localization=localization))
