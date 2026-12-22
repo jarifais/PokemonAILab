@@ -13,6 +13,7 @@ from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Entity
 from lab_visibility import REFERENCE_VERSION, npc_groups
+from phase2_replay import capture_schedule
 from record_vision import npc_interaction_box
 
 
@@ -42,6 +43,20 @@ def read_capture(directory, row):
     return frame
 
 
+def check_npc_step(captures, index, before, row, line):
+    # El checkpoint puede empezar en cualquier fotograma. Comparar tiempos relativos.
+    if not 0 < index < len(captures):
+        raise ValueError(f"Falta la captura de NPC en el plan en la línea {line}.")
+    previous_step, previous_time = captures[index - 1]
+    step, current_time = captures[index]
+    if (step.get("boton") != "a"
+            or step.get("npc_antes_sha256") != before["sha256"]
+            or previous_step.get("sha256") not in (None, before["sha256"])
+            or step.get("sha256") != row["sha256"]
+            or current_time - previous_time != row["fotograma"] - before["fotograma"]):
+        raise ValueError(f"Interacción de NPC incompatible con el plan en la línea {line}.")
+
+
 def load_session(directory):
     directory = LocalStorage(directory).root
     metadata = json.loads((directory / "session.json").read_text(encoding="utf-8"),
@@ -51,6 +66,8 @@ def load_session(directory):
     rows = {}
     seen = set()
     previous = None
+    capture_index = -1
+    captures = None
     has_schedule = "context_step" in metadata
     with (directory / "captures.jsonl").open(encoding="utf-8") as file:
         for number, line in enumerate(file, 1):
@@ -68,6 +85,7 @@ def load_session(directory):
                 raise ValueError(f"Se requiere context_only booleano en la línea {number}.")
             if row["context_only"]:
                 continue
+            capture_index += 1
             # El grabador conserva la captura anterior aunque falle la reconstrucción de capas.
             before, previous = previous, row
             if "visibilidad_laboratorio" not in row:
@@ -90,6 +108,11 @@ def load_session(directory):
                                           frame, row.get("referencia_oam", []))
                 if box is None or list(box) != interaction.get("box"):
                     raise ValueError(f"Interacción de NPC incompatible en la línea {number}.")
+                if "steps" in metadata:
+                    if captures is None:
+                        steps = metadata["steps"]
+                        captures = [(steps[i], t) for i, t in capture_schedule(steps).items()]
+                    check_npc_step(captures, capture_index, before, row, number)
             check_visible_cells(frame, evidence.get("celdas", []))
             row.setdefault("checkpoint_sha256", metadata["checkpoint_sha256"])
             rows[frame_number] = row

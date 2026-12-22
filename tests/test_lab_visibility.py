@@ -213,9 +213,9 @@ def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scr
     before = capture(1)
     before["visibilidad_laboratorio"] = {"reconstruccion_rgb": False}
     pixels[16, 8:16] = 255
-    context = capture(2) | {"context_only": True}
+    context = capture(5) | {"context_only": True}
     pixels[112, 8:16] = 255
-    after = capture(3)
+    after = capture(6)
     after["visibilidad_laboratorio"] = dict(version=REFERENCE_VERSION, reconstruccion_rgb=True)
     interaction = dict(box=[8, 16, 16, 16], antes_sha256=before["sha256"])
 
@@ -224,15 +224,34 @@ def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scr
         return load_session(tmp_path)
 
     last = after | {"propuesta_npc": interaction}
-    assert read(before, context, last) == {3: last}
+    assert read(before, context, last) == {6: last}
     with pytest.raises(ValueError, match="NPC.*línea 1"):
         read(last)
     for change in ({"antes_sha256": context["sha256"]}, {"box": [16, 16, 16, 16]}):
         with pytest.raises(ValueError, match="NPC.*línea 3"):
             read(before, context, after | {"propuesta_npc": interaction | change})
+    step = dict(boton="a", pulsacion=1, espera=2, captura=True,
+                npc_antes_sha256=before["sha256"], sha256=after["sha256"])
+    for change in ({}, {"boton": "b"}, {"espera": 3}, {"captura": False},
+                   {"npc_antes_sha256": context["sha256"]}, {"sha256": context["sha256"]}):
+        metadata["steps"] = [{"captura": True}, {"espera": 1}, step | change]
+        (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
+        if change:
+            with pytest.raises(ValueError, match="NPC.*plan.*línea 3"):
+                read(before, context, last)
+        else:
+            assert read(before, context, last) == {6: last}
+    metadata["steps"][-1] = step
+    metadata["steps"][0]["sha256"] = context["sha256"]
+    (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
+    with pytest.raises(ValueError, match="NPC.*plan.*línea 3"):
+        read(before, context, last)
+    metadata["steps"][0]["sha256"] = before["sha256"]
+    (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
+    assert read(before, context, last) == {6: last}
     pixels[0, 0] = 255
     with pytest.raises(ValueError, match="NPC.*línea 3"):
-        read(before, context, last | capture(3))
+        read(before, context, last | capture(6))
 
 
 def test_tile_proposal_requires_every_visible_cell(scripts):
