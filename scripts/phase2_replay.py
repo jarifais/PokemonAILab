@@ -414,6 +414,8 @@ class ReplayEvidence:
             number = event["fotograma"]
             if type(number) is not int or number <= checkpoint.frame_number or number in wanted:
                 raise ValueError("Fotograma de reproducción inválido o duplicado.")
+            if has_context_schedule and event.get("sesion") != source.name:
+                raise ValueError(f"La captura del fotograma {number} no identifica la sesión de origen.")
             if ((has_context_schedule or "checkpoint_sha256" in event)
                     and event.get("checkpoint_sha256") != checkpoint_hash):
                 raise ValueError("La captura no corresponde al checkpoint de la sesión.")

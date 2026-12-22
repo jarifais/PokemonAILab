@@ -524,6 +524,14 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
             with pytest.raises(ValueError, match="emulador o la versión.*checkpoint"):
                 phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
     session_file.write_text(json.dumps(session), encoding="utf-8")
+    for index in (2, 3):
+        record = rows[index]
+        for invalid in (dict(record, sesion="otra-sesion"),
+                        {key: value for key, value in record.items() if key != "sesion"}):
+            modified = [*rows[:index], invalid, *rows[index + 1:]]
+            manifest.write_text("".join(json.dumps(row) + "\n" for row in modified), encoding="utf-8")
+            with pytest.raises(ValueError, match=f"fotograma {record['fotograma']}.*sesión de origen"):
+                phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
     for field, message in (
         ("checkpoint_sha256", "captura no corresponde al checkpoint"),
         ("context_only", "Falta la marca de contexto"),
