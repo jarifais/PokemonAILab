@@ -369,6 +369,7 @@ class TemporalSceneRecognizer:
         self._previous: ScreenFrame | None = None
         self._mask_direction = 0
         self._mask_steps = 0
+        self._last_mask_motion: int | None = None
         self._last_battle: int | None = None
         self._last_wipe: int | None = None
         self._last_flash: int | None = None
@@ -383,6 +384,7 @@ class TemporalSceneRecognizer:
         ):
             self._mask_direction = 0
             self._mask_steps = 0
+            self._last_mask_motion = None
             self._last_battle = frame.frame_number if result.scene is Scene.BATTLE else None
             self._last_wipe = None
             self._last_flash = None
@@ -392,12 +394,17 @@ class TemporalSceneRecognizer:
         delta = after - before
         black_change = (after == 0).mean() - (before == 0).mean()
         direction = 1 if black_change >= 0.008 else -1 if black_change <= -0.008 else 0
-        if direction == self._mask_direction and direction:
-            self._mask_steps += 1
-        elif direction:
-            self._mask_direction, self._mask_steps = direction, 1
-        elif (delta != 0).any():
+        # Las repeticiones mantienen la continuidad de las capturas, pero no la del movimiento.
+        motion_expired = (self._last_mask_motion is not None
+                          and frame.frame_number - self._last_mask_motion > self.max_gap)
+        if direction:
+            continuing = direction == self._mask_direction and not motion_expired
+            self._mask_steps = self._mask_steps + 1 if continuing else 1
+            self._mask_direction = direction
+            self._last_mask_motion = frame.frame_number
+        elif motion_expired or (delta != 0).any():
             self._mask_direction, self._mask_steps = 0, 0
+            self._last_mask_motion = None
         # Los barridos revelan o cubren la pantalla por bloques durante varios fotogramas.
         if self._mask_steps >= 2 and max((after == 0).mean(), (before == 0).mean()) >= 0.55:
             # Una imagen repetida conserva el barrido, pero no prolonga la entrada en combate.

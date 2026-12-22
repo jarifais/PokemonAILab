@@ -626,6 +626,36 @@ def test_static_frames_do_not_extend_battle_entry_after_wipe(elapsed, expected):
     assert observe(2 + elapsed, dialogue) is expected
 
 
+@pytest.mark.parametrize("gap", [12, 32])
+def test_static_map_expires_wipe_motion_without_joining_distant_steps(gap):
+    template = np.full((144, 160), 255, dtype=np.uint8)
+    box = Box(0, 96, 160, 48)
+    window(template, box)
+    structural = StructuralSceneRecognizer(WindowGeometry(frame(template), box))
+    reader = TemporalSceneRecognizer(structural, max_gap=gap)
+
+    def observe(number, rows):
+        image = np.full_like(template, 255)
+        image[:rows] = 0
+        current = ScreenFrame(number, 160, 144, frame(image).rgb)
+        assert structural.observe(current).scene is Scene.MAP
+        return reader.observe(current).scene
+
+    assert observe(0, 64) is Scene.MAP
+    assert observe(1, 80) is Scene.MAP
+    assert observe(gap, 80) is Scene.MAP
+    assert observe(gap + 1, 96) is Scene.TRANSITION
+    assert observe(2 * gap + 1, 96) is Scene.TRANSITION
+    assert observe(2 * gap + 2, 96) is Scene.MAP
+
+    reader.reset()
+    observe(0, 64)
+    observe(1, 80)
+    observe(gap + 1, 80)
+    assert observe(gap + 2, 96) is Scene.MAP
+    assert observe(gap + 3, 104) is Scene.TRANSITION
+
+
 def test_temporal_fade_requires_a_contiguous_sequence():
     pixels = np.full((144, 160), 220, dtype=np.uint8)
     window(pixels, Box(0, 96, 160, 48))
