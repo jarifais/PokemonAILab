@@ -2468,3 +2468,16 @@ Cotejé el informe privado `phase2-wfrp4x90` agrupando directamente el manifiest
 La comprobación privada de calibración verifica el nuevo desglose antes de comparar el resto con el informe archivado. Pasó el cotejo previo. La grabación, las 15 capturas del PC y los controles de carteles y dirección siguen pendientes por errores de permisos. Pasaron 372 pruebas con un aviso de SDL2, `pip check`, `scripts/check_git.py` y `git diff --check`.
 
 La fase 2 sigue abierta. Al recuperar el acceso de lectura, grabar una ventana independiente para entrenamiento y secuencias de transición a combate con ubicación conocida en todas sus muestras. Repetir los controles privados. Faltan el corpus definitivo nuevo, la configuración, la congelación y la validación satisfactoria con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Cobertura al excluir secuencias con ubicaciones pendientes
+
+Ejecuté dos veces la auditoría privada `vision/location-support-nshp5nx3/audit.py` desde la raíz del proyecto. Ambas ejecuciones produjeron el mismo `results.json`. Se conservaron las seis secuencias de prueba con ubicación conocida en todas sus muestras y se probaron las ocho combinaciones de las otras tres, sin cambiar las particiones ni las etiquetas. Con las nueve secuencias, el resultado de cobertura coincide íntegramente con `phase2-14t8h_di`.
+
+Los 49 fotogramas de las seis secuencias conservan 52 de las 154 referencias OCR y los 14 campos. Cubren cuatro escenas y faltan las transiciones. Sólo personaje, NPC, obstáculo y camino alcanzan los mínimos de 20 positivos repartidos entre al menos dos secuencias y algún negativo. Puertas y elementos interactivos carecen de positivos en este subconjunto.
+
+La secuencia de 43 fotogramas con 11 muestras sin ubicación identificada aporta las dos transiciones. Al incluirla sola junto a las seis iniciales, se alcanzan 100 referencias OCR y diez entidades con suficientes ejemplos. Faltan puertas, elementos de combate, estados alterados y elementos interactivos. Ninguna pareja de las tres secuencias recupera las 13 entidades con suficientes ejemplos del conjunto completo. Estos resultados describen cobertura de desarrollo. No se midió precisión ni se modificaron umbrales.
+
+El corpus sigue en 182 de 500 imágenes. Faltan 80 revisiones y 20 positivos de elementos interactivos, la referencia de ventana y glifos en los 14 campos. Pasaron 372 pruebas con un aviso de SDL2, `pip check`, `scripts/check_git.py` y `git diff --check`. Los controles privados, la calibración y el cotejo del PC devolvieron errores de permisos.
+
+La fase 2 sigue abierta. Al recuperar el acceso de lectura, grabar una ventana independiente para entrenamiento y secuencias con ubicación conocida que incluyan transiciones a combate, estados alterados y puertas. Repetir la calibración, los controles de carteles y dirección y el cotejo de las 15 capturas del PC. Quedan pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria con `--frozen`.
