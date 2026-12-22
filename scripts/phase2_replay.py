@@ -108,6 +108,8 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
     session = json.loads(plan.read_bytes(), object_pairs_hook=unique_json_keys)
     if session.get("checkpoint_sha256") is not None or session.get("rom_sha256") != rom_sha256:
         raise ValueError("El origen de la sesión no coincide con la referencia de arranque.")
+    if ("context_step" in session or "mode" in session) and session.get("mode") != EmulatorMode.HUMAN.value:
+        raise ValueError("La sesión de arranque debe acreditar el modo humano.")
     steps = session["steps"]
     if len(steps) != len(reference_steps) or any(
         recorded != {key: value for key, value in reference.items()
@@ -392,6 +394,8 @@ class ReplayEvidence:
         if metadata["rom_sha256"] != checkpoint.rom_sha256:
             raise ValueError("La reproducción corresponde a otra ROM.")
         has_context_schedule = "context_step" in metadata
+        if (has_context_schedule or "mode" in metadata) and metadata.get("mode") != EmulatorMode.LABORATORY.value:
+            raise ValueError("La reproducción desde checkpoint requiere una sesión de laboratorio.")
         wanted = {}
         controls = {}
         context_records = {}

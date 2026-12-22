@@ -70,6 +70,11 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
         phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     metadata = json.loads(original_session)
     assert metadata["context_step"] == 2
+    for bad_session in (dict(metadata, mode=EmulatorMode.LABORATORY.value),
+                        {key: value for key, value in metadata.items() if key != "mode"}):
+        session_file.write_text(json.dumps(bad_session), encoding="utf-8")
+        with pytest.raises(ValueError, match="modo humano"):
+            phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     for bad_interval in (True, 0, 33):
         session_file.write_text(json.dumps(dict(metadata, context_step=bad_interval)), encoding="utf-8")
         with pytest.raises(ValueError, match="Intervalo de contexto de la sesión inválido"):

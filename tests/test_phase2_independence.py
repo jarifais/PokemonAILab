@@ -370,9 +370,13 @@ def test_replay_checks_real_emulator_hash_and_button_timing(tmp_path, monkeypatc
     metadata = json.loads(plan.read_text(encoding="utf-8"))
 
     def forbidden(*args, **kwargs):
-        pytest.fail("Una duración incoherente debe rechazarse antes de abrir la ROM.")
+        pytest.fail("Los metadatos incoherentes deben rechazarse antes de abrir la ROM.")
 
     monkeypatch.setattr(phase2_replay, "locate_red", forbidden)
+    for invalid in (dict(metadata, mode="humano"), dict(metadata, context_step=None)):
+        plan.write_text(json.dumps(invalid), encoding="utf-8")
+        with pytest.raises(ValueError, match="sesión de laboratorio"):
+            phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)
     for wrong_duration in (9, 11):
         plan.write_text(json.dumps(dict(metadata, planned_frames=wrong_duration)), encoding="utf-8")
         with pytest.raises(ValueError, match="duración declarada"):
