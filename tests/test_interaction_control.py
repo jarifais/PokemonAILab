@@ -647,6 +647,10 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
         manifest.write_bytes(records)
         with pytest.raises(ValueError, match="Caja fuera de pantalla"):
             replay()
+        metadata["steps"][0]["regiones_antes"] = [{"caja": [0, 0, 1, 1], "sha256": "0" * 64}]
+        session.write_text(json.dumps(metadata), encoding="utf-8")
+        with pytest.raises(ValueError, match="La región 1 previa al control A no coincide con la captura archivada"):
+            replay()
         session.write_bytes(plan)
         rows = list(map(json.loads, records.splitlines()))
         del rows[0]["control_a"]

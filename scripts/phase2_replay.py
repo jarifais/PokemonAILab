@@ -13,7 +13,7 @@ from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Box
-from record_vision import control_regions, idle_control
+from record_vision import control_mismatches, control_regions, idle_control
 
 
 def _step_timing(step):
@@ -240,7 +240,7 @@ def replay_idle(emulator, hold, wait, interval, source, context, regions=(), *, 
     return idle, result
 
 
-def check_control_evidence(source, event, final, hold, wait):
+def check_control_evidence(source, event, final, hold, wait, expected_regions):
     """Comprueba tiempos, archivos e indicadores de las ramas antes de reproducirlas."""
     control = event["control_a"]
     if (not isinstance(control, dict) or control.get("requiere_revision") is not True
@@ -257,7 +257,11 @@ def check_control_evidence(source, event, final, hold, wait):
         path = directory / f"{final}-{label}.rgb"
         if record.get("archivo") != path.relative_to(source).as_posix():
             raise ValueError(f"Archivo inválido de {label} en el control A.")
-        _read_rgb(path, record.get("sha256"), f"la muestra {label} del control A")
+        rgb = _read_rgb(path, record.get("sha256"), f"la muestra {label} del control A")
+        if label == "antes" and expected_regions:
+            mismatches = control_mismatches(ScreenFrame(number, 160, 144, rgb), expected_regions)
+            if mismatches:
+                raise ValueError(f"La región {mismatches[0]} previa al control A no coincide con la captura archivada.")
     differs_during = control["durante"]["sha256"] != control["sin_boton_durante"]["sha256"]
     differs_after = event["sha256"] != control["sin_boton_despues"]["sha256"]
     if control["difiere_durante"] != differs_during or control["difiere_despues"] != differs_after:
@@ -422,15 +426,15 @@ class ReplayEvidence:
                 button, hold, wait = _step_timing(step)
                 if button is not Button.A or index not in schedule:
                     raise ValueError("El control A exige una pulsación A con captura.")
-                expected_controls[schedule[index]] = (hold, wait)
+                expected_controls[schedule[index]] = (index, hold, wait)
                 control_frames += hold + 1 + wait
         step_regions = [control_regions(step) for step in steps]
         if expected_controls.keys() != controls.keys():
             raise ValueError("Cada control A debe corresponder al fotograma final de su paso.")
         if control_frames != extra:
             raise ValueError("La duración declarada de los controles A no coincide con los pasos del plan.")
-        for final, (hold, wait) in expected_controls.items():
-            check_control_evidence(source, controls[final], final, hold, wait)
+        for final, (index, hold, wait) in expected_controls.items():
+            check_control_evidence(source, controls[final], final, hold, wait, step_regions[index])
         for number, name in final_files.items():
             _read_final_rgb(source, number, name, wanted[number])
         if controls and metadata.get("mode") != EmulatorMode.LABORATORY.value:
