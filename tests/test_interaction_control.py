@@ -65,6 +65,9 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
 
     session_file = session / "session.json"
     original_session = session_file.read_text(encoding="utf-8")
+    session_file.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="plan de arranque debe ser un objeto"):
+        phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     session_file.write_text('{"rom_sha256": null, ' + original_session.lstrip()[1:], encoding="utf-8")
     with pytest.raises(ValueError, match="Clave duplicada.*rom_sha256"):
         phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
@@ -88,6 +91,9 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
 
     manifest = session / "captures.jsonl"
     records = manifest.read_text(encoding="utf-8").splitlines()
+    manifest.write_text("\n".join([records[0], "null", *records[2:]]), encoding="utf-8")
+    with pytest.raises(ValueError, match="línea 2.*objeto JSON"):
+        phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     context = json.loads(records[0])
     assert context["context_only"] is True
     for altered_records in (records[1:], [json.dumps(dict(context, fotograma=3)), *records[1:]]):
@@ -517,6 +523,13 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
 
     monkeypatch.setattr(phase2_replay, "locate_red", unexpected_rom_read)
     session_file = output / "session.json"
+    session_file.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="plan de reproducción debe ser un objeto"):
+        phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+    session_file.write_text(json.dumps(session), encoding="utf-8")
+    manifest.write_text("\n".join([json.dumps(rows[0]), "null", *map(json.dumps, rows[2:])]), encoding="utf-8")
+    with pytest.raises(ValueError, match="línea 2.*objeto JSON"):
+        phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
     for field in ("emulator", "version"):
         incomplete = {key: value for key, value in session.items() if key != field}
         for invalid in (incomplete, dict(session, **{field: "incompatible"})):

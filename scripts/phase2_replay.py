@@ -106,6 +106,8 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
     if plan.is_symlink() or manifest.is_symlink():
         raise ValueError("El plan y el manifiesto deben ser locales a la sesión.")
     session = json.loads(plan.read_bytes(), object_pairs_hook=unique_json_keys)
+    if not isinstance(session, dict):
+        raise ValueError("El plan de arranque debe ser un objeto JSON.")
     if session.get("checkpoint_sha256") is not None or session.get("rom_sha256") != rom_sha256:
         raise ValueError("El origen de la sesión no coincide con la referencia de arranque.")
     if ("context_step" in session or "mode" in session) and session.get("mode") != EmulatorMode.HUMAN.value:
@@ -129,9 +131,11 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
     context_records = []
     previous = 0
     with manifest.open(encoding="utf-8") as entries:
-        for line in entries:
+        for line_number, line in enumerate(entries, 1):
             event = json.loads(line, object_pairs_hook=unique_json_keys)
-            number = event["fotograma"]
+            if not isinstance(event, dict):
+                raise ValueError(f"Manifiesto de capturas, línea {line_number}: se esperaba un objeto JSON.")
+            number = event.get("fotograma")
             is_context = event.get("context_only", False)
             if (type(number) is not int or number <= previous or type(is_context) is not bool
                     or event.get("sesion") != source.name):
@@ -387,6 +391,8 @@ class ReplayEvidence:
             raise ValueError("El plan de reproducción debe ser local a la sesión.")
         plan_data = plan_file.read_bytes()
         metadata = json.loads(plan_data, object_pairs_hook=unique_json_keys)
+        if not isinstance(metadata, dict):
+            raise ValueError("El plan de reproducción debe ser un objeto JSON.")
         if (metadata["checkpoint_sha256"] != checkpoint_hash
                 or any(row.checkpoint_sha256 != checkpoint_hash for row in anchors)):
             raise ValueError("La reproducción no acredita el checkpoint de toda la secuencia.")
@@ -409,9 +415,11 @@ class ReplayEvidence:
         if captures.is_symlink():
             raise ValueError("El índice de capturas debe ser local a la sesión.")
         capture_data = captures.read_bytes()
-        for line in capture_data.splitlines():
+        for line_number, line in enumerate(capture_data.splitlines(), 1):
             event = json.loads(line, object_pairs_hook=unique_json_keys)
-            number = event["fotograma"]
+            if not isinstance(event, dict):
+                raise ValueError(f"Manifiesto de capturas, línea {line_number}: se esperaba un objeto JSON.")
+            number = event.get("fotograma")
             if type(number) is not int or number <= checkpoint.frame_number or number in wanted:
                 raise ValueError("Fotograma de reproducción inválido o duplicado.")
             if has_context_schedule and event.get("sesion") != source.name:
