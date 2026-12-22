@@ -148,6 +148,35 @@ def test_lab_cell_digests_must_match_archived_rgb(scripts, tmp_path):
             read([[bad_x, y, digest]])
 
 
+def test_background_cell_excludes_visible_sprite_pixels(scripts, tmp_path):
+    import hashlib
+    from pokemonailab.emulators import ScreenFrame
+    from propose_lab_annotations import REFERENCE_VERSION, load_session
+
+    pixels = np.zeros((144, 160, 3), dtype=np.uint8)
+    pixels[0, 7:9] = 255
+    frame = ScreenFrame(9, 160, 144, pixels.tobytes())
+    digest = hashlib.sha256(pixels[:8, 8:16, 0].tobytes()).hexdigest()
+    metadata = dict(mode="laboratorio", checkpoint_sha256="a" * 64)
+    (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
+    (tmp_path / "9.rgb").write_bytes(frame.rgb)
+    piece = dict(slot=4, box=[7, 0, 8, 8], opaque_mask="01" * 64)
+
+    def read(mask):
+        evidence = dict(version=REFERENCE_VERSION, reconstruccion_rgb=True, celdas=[[8, 0, digest]],
+                        sprites=[dict(slot=4, box=piece["box"], mascara_visible=mask)])
+        row = dict(fotograma=9, archivo="9.rgb", sha256=frame.sha256, context_only=False,
+                   referencia_oam=[piece], visibilidad_laboratorio=evidence)
+        (tmp_path / "captures.jsonl").write_text(json.dumps(row), encoding="utf-8")
+        return load_session(tmp_path)
+
+    assert 9 in read("01" + "00" * 63)
+    with pytest.raises(ValueError, match="Celda.*sprite.*fotograma 9"):
+        read("00" + "01" + "00" * 62)
+    with pytest.raises(ValueError, match="Máscaras.*fotograma 9"):
+        read("01" * 63)
+
+
 def test_reconstruction_excludes_hidden_sprites_and_checks_rendered_pixels(scripts):
     from lab_visibility import verify_layers
 

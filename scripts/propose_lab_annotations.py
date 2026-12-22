@@ -16,7 +16,37 @@ from phase2_replay import capture_schedule
 from record_vision import npc_interaction_group
 
 
-def check_visible_cells(frame, cells):
+def sprite_occupancy(sprites, oam):
+    if not isinstance(sprites, list) or not isinstance(oam, list):
+        return None
+    references = {tile["slot"]: tile for tile in oam}
+    if len(references) != len(oam) or len({tile["slot"] for tile in sprites}) != len(sprites):
+        return None
+    occupied = np.zeros((144, 160), dtype=bool)
+    for tile in sprites:
+        reference = references.get(tile["slot"])
+        if reference is None or reference["box"] != tile["box"]:
+            return None
+        if len(tile["box"]) != 4 or any(type(n) is not int for n in tile["box"]):
+            return None
+        left, top, w, h = tile["box"]
+        if not (0 < w <= 8 and 0 < h <= 16 and 0 <= left <= 160 - w and 0 <= top <= 144 - h):
+            return None
+        mask = tile_mask(tile.get("mascara_visible"), w * h)
+        opaque = tile_mask(reference.get("opaque_mask"), w * h)
+        # La oclusión puede ocultar un píxel opaco, pero nunca revelar uno transparente.
+        if not mask or not opaque or not any(mask) or any(v > o for v, o in zip(mask, opaque, strict=True)):
+            return None
+        # La reconstrucción asigna cada píxel a una sola pieza, incluso en los bordes.
+        region = occupied[top:top+h, left:left+w]
+        pixels = np.frombuffer(mask, dtype=np.bool_).reshape(h, w)
+        if (region & pixels).any():
+            return None
+        region |= pixels
+    return occupied
+
+
+def check_visible_cells(frame, cells, occupied):
     """Coteja las huellas DMG de las celdas con la captura RGB archivada."""
     rgb = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
     seen = set()
@@ -26,6 +56,8 @@ def check_visible_cells(frame, cells):
             raise ValueError(f"Celda fuera de la cuadrícula en el fotograma {frame.frame_number}.")
         if (x, y) in seen:
             raise ValueError(f"Celda duplicada en ({x}, {y}) del fotograma {frame.frame_number}.")
+        if occupied[y:y + 8, x:x + 8].any():
+            raise ValueError(f"Celda con sprite visible en ({x}, {y}) del fotograma {frame.frame_number}.")
         seen.add((x, y))
         tile = rgb[y:y + 8, x:x + 8]
         if not np.all(tile == tile[:, :, :1]) or hashlib.sha256(tile[:, :, 0].tobytes()).hexdigest() != digest:
@@ -114,7 +146,11 @@ def load_session(directory):
                         steps = metadata["steps"]
                         captures = [(steps[i], t) for i, t in capture_schedule(steps).items()]
                     check_npc_step(captures, capture_index, before, row, number)
-            check_visible_cells(frame, evidence.get("celdas", []))
+            if cells := evidence.get("celdas", []):
+                occupied = sprite_occupancy(evidence.get("sprites"), row.get("referencia_oam", []))
+                if occupied is None:
+                    raise ValueError(f"Máscaras de sprites incompatibles en el fotograma {frame_number}.")
+                check_visible_cells(frame, cells, occupied)
             row.setdefault("checkpoint_sha256", metadata["checkpoint_sha256"])
             rows[frame_number] = row
     return rows
@@ -142,30 +178,8 @@ def visible_npc(box, sprites, oam, group=None):
     x, y, width, height = box
     if (width, height) != (16, 16) or not (0 <= x <= 144 and 0 <= y <= 80):
         return False
-    references = {tile["slot"]: tile for tile in oam}
-    if len(references) != len(oam) or len({tile["slot"] for tile in sprites}) != len(sprites):
+    if sprite_occupancy(sprites, oam) is None:
         return False
-    occupied = np.zeros((144, 160), dtype=bool)
-    for tile in sprites:
-        reference = references.get(tile["slot"])
-        if reference is None or reference["box"] != tile["box"]:
-            return False
-        if len(tile["box"]) != 4 or any(type(n) is not int for n in tile["box"]):
-            return False
-        left, top, w, h = tile["box"]
-        if not (0 < w <= 8 and 0 < h <= 16 and 0 <= left <= 160 - w and 0 <= top <= 144 - h):
-            return False
-        mask = tile_mask(tile.get("mascara_visible"), w * h)
-        opaque = tile_mask(reference.get("opaque_mask"), w * h)
-        # La oclusión puede ocultar un píxel opaco, pero nunca revelar uno transparente.
-        if not mask or not opaque or not any(mask) or any(v > o for v, o in zip(mask, opaque, strict=True)):
-            return False
-        # La reconstrucción asigna cada píxel a una sola pieza, incluso en los bordes.
-        region = occupied[top:top+h, left:left+w]
-        pixels = np.frombuffer(mask, dtype=np.bool_).reshape(h, w)
-        if (region & pixels).any():
-            return False
-        region |= pixels
     if group is None:
         candidates = [start for start, left, top in npc_groups(oam) if (left, top) == (x, y)]
         if len(candidates) != 1:
