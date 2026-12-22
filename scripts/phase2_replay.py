@@ -81,11 +81,11 @@ def _read_rgb(path, digest, description):
     return rgb
 
 
-def _read_final_rgb(source, number, name, digest):
+def _read_capture_rgb(source, number, name, digest, description):
     path = source / f"{number}.rgb"
     if name != path.name:
-        raise ValueError("El archivo de la captura final debe corresponder a su fotograma.")
-    return _read_rgb(path, digest, "la captura final")
+        raise ValueError(f"El archivo de {description} debe corresponder a su fotograma.")
+    return _read_rgb(path, digest, description)
 
 
 def check_boot_captures(directory, reference_steps, *, rom_sha256):
@@ -113,6 +113,7 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
 
     frames = []
     capture_numbers = []
+    context_records = []
     previous = 0
     with manifest.open(encoding="utf-8") as entries:
         for line in entries:
@@ -126,13 +127,20 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
                 raise ValueError("El manifiesto contiene una captura fuera de la duración del plan.")
             previous = number
             capture_numbers.append(number)
-            if not is_context:
-                rgb = _read_final_rgb(source, number, event["archivo"], event["sha256"])
+            if event.get("checkpoint_sha256") is not None:
+                raise ValueError("Una captura de arranque no puede proceder de un checkpoint.")
+            if is_context:
+                context_records.append(event)
+            else:
+                rgb = _read_capture_rgb(source, number, event.get("archivo"), event.get("sha256"), "la captura final")
                 frames.append(ScreenFrame(number, 160, 144, rgb))
     _capture_timeline(steps, 0, capture_numbers)
     indices = match_plan_captures(reference_steps, frames)
     if indices != list(schedule):
         raise ValueError("El manifiesto no contiene todas las capturas finales previstas.")
+    for event in context_records:
+        _read_capture_rgb(source, event["fotograma"], event.get("archivo"), event.get("sha256"),
+                          "la captura de contexto")
     return indices
 
 
@@ -451,7 +459,7 @@ class ReplayEvidence:
             check_control_evidence(source, controls[final], final, hold, wait, step_regions[index],
                                    initial_sha256=wanted.get(final - hold - 1 - wait))
         for number, name in final_files.items():
-            _read_final_rgb(source, number, name, wanted[number])
+            _read_capture_rgb(source, number, name, wanted[number], "la captura final")
         if controls and metadata.get("mode") != EmulatorMode.LABORATORY.value:
             raise ValueError("Los controles A requieren una sesión de laboratorio.")
         spacing = metadata.get("control_context_step")
@@ -477,11 +485,10 @@ class ReplayEvidence:
             control_intervals[final] = interval
         context = {}
         for number, record in context_records.items():
-            path = source / f"{number}.rgb"
-            if record.get("archivo") != path.name or record.get("checkpoint_sha256") != checkpoint_hash:
-                raise ValueError("La captura de contexto debe corresponder a su fotograma y al checkpoint de la sesión.")
+            if record.get("checkpoint_sha256") != checkpoint_hash:
+                raise ValueError("La captura de contexto debe corresponder al checkpoint de la sesión.")
             context[number] = wanted[number]
-            _read_rgb(path, context[number], "la captura de contexto")
+            _read_capture_rgb(source, number, record.get("archivo"), context[number], "la captura de contexto")
         summary = {"controles": len(controls), "difieren_durante": 0, "difieren_despues": 0,
                    "contexto": []}
         if regions:

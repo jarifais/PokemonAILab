@@ -78,7 +78,23 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
 
     manifest = session / "captures.jsonl"
     records = manifest.read_text(encoding="utf-8").splitlines()
-    assert json.loads(records[0])["context_only"] is True
+    context = json.loads(records[0])
+    assert context["context_only"] is True
+    for invalid, message in (
+        (dict(context, archivo=json.loads(records[1])["archivo"]), "archivo de la captura de contexto"),
+        (dict(context, checkpoint_sha256="0" * 64), "no puede proceder de un checkpoint"),
+    ):
+        manifest.write_text("\n".join([json.dumps(invalid), *records[1:]]), encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
+    manifest.write_text("\n".join(records), encoding="utf-8")
+    context_path = session / context["archivo"]
+    rgb = context_path.read_bytes()
+    for corrupted in (rgb[:-1], bytes([rgb[0] ^ 1]) + rgb[1:]):
+        context_path.write_bytes(corrupted)
+        with pytest.raises(ValueError, match="imagen de la captura de contexto"):
+            phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
+    context_path.write_bytes(rgb)
     late_context = dict(json.loads(records[0]), fotograma=metadata["planned_frames"] + 1)
     manifest.write_text("\n".join([*records, json.dumps(late_context)]), encoding="utf-8")
     with pytest.raises(ValueError, match="fuera de la duración del plan"):
