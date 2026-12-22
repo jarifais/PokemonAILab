@@ -27,14 +27,15 @@ def _step_timing(step):
 
 def capture_schedule(steps, *, start_frame=0):
     """Relaciona cada paso con captura con su fotograma final en la rama principal."""
-    schedule, _ = _capture_timeline(steps, start_frame)
+    schedule, _, _ = _capture_timeline(steps, start_frame)
     return schedule
 
 
-def _capture_timeline(steps, start_frame, capture_numbers=()):
+def _capture_timeline(steps, start_frame, capture_numbers=(), *, context_step=None):
     if type(start_frame) is not int or start_frame < 0:
         raise ValueError("Fotograma inicial inválido.")
     schedule = {}
+    context_schedule = []
     number = start_frame
     for index, step in enumerate(steps):
         button, hold, wait = _step_timing(step)
@@ -44,7 +45,9 @@ def _capture_timeline(steps, start_frame, capture_numbers=()):
         number = release + wait
         if step.get("captura") is True:
             schedule[index] = number
-    return schedule, number
+            if context_step is not None:
+                context_schedule.extend(range(release + context_step, number, context_step))
+    return schedule, number, context_schedule
 
 
 def match_plan_captures(steps, frames, *, start_frame=0):
@@ -106,7 +109,10 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
     ):
         raise ValueError("El plan original no coincide con el plan de referencia.")
 
-    schedule, scheduled_end = _capture_timeline(steps, 0)
+    context_step = session.get("context_step")
+    if context_step is not None and (type(context_step) is not int or not 1 <= context_step <= 32):
+        raise ValueError("Intervalo de contexto de arranque inválido.")
+    schedule, scheduled_end, expected_context = _capture_timeline(steps, 0, context_step=context_step)
     declared_duration = session.get("planned_frames")
     if type(declared_duration) is not int or declared_duration != scheduled_end:
         raise ValueError("La duración declarada no coincide con el plan de arranque.")
@@ -138,6 +144,8 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
     indices = match_plan_captures(reference_steps, frames)
     if indices != list(schedule):
         raise ValueError("El manifiesto no contiene todas las capturas finales previstas.")
+    if "context_step" in session and [event["fotograma"] for event in context_records] != expected_context:
+        raise ValueError("Las capturas de contexto no coinciden con el intervalo de arranque.")
     for event in context_records:
         _read_capture_rgb(source, event["fotograma"], event.get("archivo"), event.get("sha256"),
                           "la captura de contexto")
@@ -423,7 +431,7 @@ class ReplayEvidence:
                 or type(extra) is not int or not 0 <= extra <= metadata["planned_frames"]
                 or not 1 <= metadata["planned_frames"] + extra <= 120000):
             raise ValueError("El plan de reproducción excede el presupuesto.")
-        schedule, scheduled_end = _capture_timeline(steps, checkpoint.frame_number, capture_numbers)
+        schedule, scheduled_end, _ = _capture_timeline(steps, checkpoint.frame_number, capture_numbers)
         if scheduled_end - checkpoint.frame_number != metadata["planned_frames"]:
             raise ValueError("La duración declarada no coincide con los pasos del plan de reproducción.")
         if wanted and max(wanted) > scheduled_end:

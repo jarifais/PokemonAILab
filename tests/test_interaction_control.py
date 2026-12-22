@@ -69,6 +69,11 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
     with pytest.raises(ValueError, match="Clave duplicada.*rom_sha256"):
         phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     metadata = json.loads(original_session)
+    assert metadata["context_step"] == 2
+    for bad_interval in (True, 0, 33):
+        session_file.write_text(json.dumps(dict(metadata, context_step=bad_interval)), encoding="utf-8")
+        with pytest.raises(ValueError, match="Intervalo de contexto de arranque inválido"):
+            phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     for offset in (-1, 1):
         mismatched = dict(metadata, planned_frames=metadata["planned_frames"] + offset)
         session_file.write_text(json.dumps(mismatched), encoding="utf-8")
@@ -80,6 +85,15 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
     records = manifest.read_text(encoding="utf-8").splitlines()
     context = json.loads(records[0])
     assert context["context_only"] is True
+    for altered_records in (records[1:], [json.dumps(dict(context, fotograma=3)), *records[1:]]):
+        manifest.write_text("\n".join(altered_records), encoding="utf-8")
+        with pytest.raises(ValueError, match="no coinciden con el intervalo de arranque"):
+            phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
+    legacy = {key: value for key, value in metadata.items() if key != "context_step"}
+    session_file.write_text(json.dumps(legacy), encoding="utf-8")
+    manifest.write_text("\n".join(records), encoding="utf-8")
+    assert phase2_replay.check_boot_captures(session, reference, rom_sha256=digest) == [0, 1]
+    session_file.write_text(original_session, encoding="utf-8")
     for invalid, message in (
         (dict(context, archivo=json.loads(records[1])["archivo"]), "archivo de la captura de contexto"),
         (dict(context, checkpoint_sha256="0" * 64), "no puede proceder de un checkpoint"),

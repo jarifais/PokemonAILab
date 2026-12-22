@@ -240,6 +240,7 @@ def main():
             "version": emulator.backend_version, "mode": mode.value, "steps": rows,
             "checkpoint_sha256": checkpoint_hash,
             "planned_frames": duration,
+            "context_step": args.context_step,
         }
         if control_frames:
             provenance["control_frames"] = control_frames
