@@ -50,6 +50,13 @@ def _capture_timeline(steps, start_frame, capture_numbers=(), *, context_step=No
     return schedule, number, context_schedule
 
 
+def _session_context_step(metadata):
+    interval = metadata.get("context_step")
+    if interval is not None and (type(interval) is not int or not 1 <= interval <= 32):
+        raise ValueError("Intervalo de contexto de la sesión inválido.")
+    return interval
+
+
 def match_plan_captures(steps, frames, *, start_frame=0):
     """Coteja un subconjunto ordenado de capturas con los tiempos y huellas del plan.
 
@@ -109,9 +116,7 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
     ):
         raise ValueError("El plan original no coincide con el plan de referencia.")
 
-    context_step = session.get("context_step")
-    if context_step is not None and (type(context_step) is not int or not 1 <= context_step <= 32):
-        raise ValueError("Intervalo de contexto de arranque inválido.")
+    context_step = _session_context_step(session)
     schedule, scheduled_end, expected_context = _capture_timeline(steps, 0, context_step=context_step)
     declared_duration = session.get("planned_frames")
     if type(declared_duration) is not int or declared_duration != scheduled_end:
@@ -431,7 +436,10 @@ class ReplayEvidence:
                 or type(extra) is not int or not 0 <= extra <= metadata["planned_frames"]
                 or not 1 <= metadata["planned_frames"] + extra <= 120000):
             raise ValueError("El plan de reproducción excede el presupuesto.")
-        schedule, scheduled_end, _ = _capture_timeline(steps, checkpoint.frame_number, capture_numbers)
+        context_step = _session_context_step(metadata)
+        schedule, scheduled_end, expected_context = _capture_timeline(
+            steps, checkpoint.frame_number, capture_numbers, context_step=context_step,
+        )
         if scheduled_end - checkpoint.frame_number != metadata["planned_frames"]:
             raise ValueError("La duración declarada no coincide con los pasos del plan de reproducción.")
         if wanted and max(wanted) > scheduled_end:
@@ -491,6 +499,8 @@ class ReplayEvidence:
             if not all(number in context_records for number in samples[:-1]):
                 raise ValueError("Falta una imagen de contexto del control A.")
             control_intervals[final] = interval
+        if "context_step" in metadata and context_records.keys() != set(expected_context):
+            raise ValueError("Las capturas de contexto no coinciden con el intervalo de la sesión.")
         context = {}
         for number, record in context_records.items():
             if record.get("checkpoint_sha256") != checkpoint_hash:

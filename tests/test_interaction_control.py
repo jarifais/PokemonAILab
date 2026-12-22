@@ -72,7 +72,7 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
     assert metadata["context_step"] == 2
     for bad_interval in (True, 0, 33):
         session_file.write_text(json.dumps(dict(metadata, context_step=bad_interval)), encoding="utf-8")
-        with pytest.raises(ValueError, match="Intervalo de contexto de arranque inválido"):
+        with pytest.raises(ValueError, match="Intervalo de contexto de la sesión inválido"):
             phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     for offset in (-1, 1):
         mismatched = dict(metadata, planned_frames=metadata["planned_frames"] + offset)
@@ -449,6 +449,7 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
         held = emulator.press(Button.A, 8)
         context = emulator.step(4)
         after = emulator.step(3)
+        following_context = emulator.step(4)
         following = emulator.step(2)
     with PyBoyEmulator(rom) as emulator:
         emulator.step(150)
@@ -461,18 +462,18 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
     monkeypatch.setattr(module, "locate_red", lambda *_: SimpleNamespace(path=rom, sha256=digest))
     plan = [{"boton": "a", "pulsacion": 8, "espera": 7, "captura": True,
              "control_a": True, "sha256": after.sha256},
-            {"espera": 2, "captura": True, "sha256": following.sha256}]
+            {"espera": 6, "captura": True, "sha256": following.sha256}]
     args = ["--checkpoint", str(checkpoint), "--context-step", "4", "--max-frames"]
     with pytest.raises(SystemExit):
-        run(plan, *args, "33")
-    assert "34 fotogramas" in capsys.readouterr().err
+        run(plan, *args, "37")
+    assert "38 fotogramas" in capsys.readouterr().err
     assert not (tmp_path / "vision").exists()
-    run(plan, *args, "34")
+    run(plan, *args, "38")
     output = Path(capsys.readouterr().out.strip())
     session = json.loads((output / "session.json").read_bytes())
-    assert session["planned_frames"] == 18 and session["control_frames"] == 16
+    assert session["planned_frames"] == 22 and session["control_frames"] == 16
     rows = list(map(json.loads, (output / "captures.jsonl").read_bytes().splitlines()))
-    assert [r["sha256"] for r in rows] == [context.sha256, after.sha256, following.sha256]
+    assert [r["sha256"] for r in rows] == [context.sha256, after.sha256, following_context.sha256, following.sha256]
     assert rows[0]["context_only"] and "control_a" not in rows[0] and "control_a" not in rows[2]
     control = rows[1]["control_a"]
     assert control["requiere_revision"]
@@ -490,7 +491,7 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
 
     monkeypatch.setattr(phase2_replay, "locate_red", module.locate_red)
     wanted, _, report = phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
-    assert wanted == {frame.frame_number: frame.sha256 for frame in (context, after, following)}
+    assert wanted == {frame.frame_number: frame.sha256 for frame in (context, after, following_context, following)}
     assert session["control_context_step"] == 4
     assert report == {"controles": 1, "difieren_durante": int(responds), "difieren_despues": 0,
                       "contexto": [{"fotograma_final": 166, "muestras": 1,
@@ -510,6 +511,15 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
         pytest.fail("La captura inválida debe rechazarse antes de abrir la ROM.")
 
     monkeypatch.setattr(phase2_replay, "locate_red", unexpected_rom_read)
+    delayed = following_context.frame_number + 1
+    for modified in (
+        [*rows[:2], rows[-1]],
+        [*rows[:2], dict(rows[2], fotograma=delayed, archivo=f"{delayed}.rgb"), rows[-1]],
+    ):
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in modified), encoding="utf-8")
+        with pytest.raises(ValueError, match="contexto no coinciden con el intervalo de la sesión"):
+            phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+    manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     final_file = output / rows[-1]["archivo"]
     pixels = final_file.read_bytes()
     for data in (bytes([pixels[0] ^ 1]) + pixels[1:], pixels[:-1]):
