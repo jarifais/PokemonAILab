@@ -2569,3 +2569,14 @@ Seis regresiones comprobaron el caso válido y la abstención ante una máscara 
 El recuento privado `phase2-dlzthljd` mantiene 182 de 500 imágenes y las cinco escenas, con las transiciones sin ubicación. Entre las 14 entidades siguen pendientes 80 revisiones de elementos interactivos y 20 positivos en al menos dos secuencias. Faltan la referencia de ventana y glifos en los 14 campos OCR. Se conservaron los umbrales originales.
 
 La fase 2 sigue abierta. Al recuperar el acceso de lectura, ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para cotejar las dos transiciones y los cuatro combates. Grabar una ventana independiente para entrenamiento y repetir los controles privados pendientes. Faltan el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Captura previa de las interacciones con personajes
+
+La regresión sintética `test_npc_session_rechecks_interaction_against_previous_non_context_frame` falló inicialmente porque el cargador aceptaba una propuesta de NPC sin captura anterior. Ahora coteja la huella y el archivo RGB de la captura previa, omite el contexto intermedio y recalcula la caja a partir de las dos imágenes y sus referencias OAM de laboratorio. La captura anterior puede servir para este contraste visual aunque haya fallado su reconstrucción de capas.
+
+La prueba pasó tras el cambio. Rechaza una propuesta huérfana, la huella de un fotograma de contexto, una caja desplazada y un cambio adicional fuera del personaje. Pasaron las 21 pruebas de visibilidad y la suite de 390 pruebas con un aviso de SDL2, además de `pip check`, `scripts/check_git.py` y `git diff --check`. La utilidad de reproducción superó `--test --synthetic`. La opción `--run` devolvió `PermissionError` al acceder a la ROM. La revisión automática rechazó el reintento porque falló la solicitud de aprobación.
+
+El recuento privado `phase2-b3_7q10f` mantiene 182 de 500 imágenes y las cinco escenas, con las transiciones sin ubicación. Entre las 14 entidades siguen pendientes 80 revisiones de elementos interactivos y 20 positivos en al menos dos secuencias. Faltan la referencia de ventana y glifos en los 14 campos OCR. Se conservaron los umbrales originales.
+
+La fase 2 sigue abierta. Al recuperar el acceso de lectura, ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para cotejar las dos transiciones y los cuatro combates. Grabar una ventana independiente para entrenamiento y repetir los controles privados pendientes. Faltan el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria con `--frozen`.

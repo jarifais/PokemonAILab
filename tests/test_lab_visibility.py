@@ -193,6 +193,48 @@ def test_npc_proposal_requires_four_visible_tiles_in_one_group(scripts, change):
     assert proposals(row, []) == []
 
 
+def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scripts, tmp_path):
+    from pokemonailab.emulators import ScreenFrame
+    from propose_lab_annotations import REFERENCE_VERSION, load_session
+
+    metadata = dict(mode="laboratorio", checkpoint_sha256="a" * 64, context_step=1)
+    (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
+    tiles = [{"slot": i, "box": [x, y, 8, 8]}
+             for i, (x, y) in enumerate(((8, 16), (16, 16), (8, 24), (16, 24)), 4)]
+    pixels = np.zeros((144, 160, 3), dtype=np.uint8)
+
+    def capture(number):
+        frame = ScreenFrame(number, 160, 144, pixels.tobytes())
+        name = f"{number}.rgb"
+        (tmp_path / name).write_bytes(frame.rgb)
+        return dict(fotograma=number, archivo=name, sha256=frame.sha256, referencia_oam=tiles,
+                    sesion=tmp_path.name, checkpoint_sha256=metadata["checkpoint_sha256"], context_only=False)
+
+    before = capture(1)
+    before["visibilidad_laboratorio"] = {"reconstruccion_rgb": False}
+    pixels[16, 8:16] = 255
+    context = capture(2) | {"context_only": True}
+    pixels[112, 8:16] = 255
+    after = capture(3)
+    after["visibilidad_laboratorio"] = dict(version=REFERENCE_VERSION, reconstruccion_rgb=True)
+    interaction = dict(box=[8, 16, 16, 16], antes_sha256=before["sha256"])
+
+    def read(*rows):
+        (tmp_path / "captures.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        return load_session(tmp_path)
+
+    last = after | {"propuesta_npc": interaction}
+    assert read(before, context, last) == {3: last}
+    with pytest.raises(ValueError, match="NPC.*línea 1"):
+        read(last)
+    for change in ({"antes_sha256": context["sha256"]}, {"box": [16, 16, 16, 16]}):
+        with pytest.raises(ValueError, match="NPC.*línea 3"):
+            read(before, context, after | {"propuesta_npc": interaction | change})
+    pixels[0, 0] = 255
+    with pytest.raises(ValueError, match="NPC.*línea 3"):
+        read(before, context, last | capture(3))
+
+
 def test_tile_proposal_requires_every_visible_cell(scripts):
     from propose_lab_annotations import pattern_from, proposals
     from pokemonailab.visual_entities import Entity

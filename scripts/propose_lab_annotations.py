@@ -13,6 +13,7 @@ from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Entity
 from lab_visibility import REFERENCE_VERSION, npc_groups
+from record_vision import npc_interaction_box
 
 
 def check_visible_cells(frame, cells):
@@ -31,6 +32,16 @@ def check_visible_cells(frame, cells):
             raise ValueError(f"Celda incompatible con el RGB en ({x}, {y}) del fotograma {frame.frame_number}.")
 
 
+def read_capture(directory, row):
+    path = directory / row["archivo"]
+    if path.resolve().parent != directory or path.is_symlink() or path.suffix != ".rgb":
+        raise ValueError("Captura fuera de la sesión privada.")
+    frame = ScreenFrame(row["fotograma"], 160, 144, path.read_bytes())
+    if frame.sha256 != row["sha256"]:
+        raise ValueError("La huella de la captura no coincide.")
+    return frame
+
+
 def load_session(directory):
     directory = LocalStorage(directory).root
     metadata = json.loads((directory / "session.json").read_text(encoding="utf-8"),
@@ -39,6 +50,7 @@ def load_session(directory):
         raise ValueError("La sesión de referencia debe proceder del laboratorio.")
     rows = {}
     seen = set()
+    previous = None
     has_schedule = "context_step" in metadata
     with (directory / "captures.jsonl").open(encoding="utf-8") as file:
         for number, line in enumerate(file, 1):
@@ -54,7 +66,11 @@ def load_session(directory):
                 raise ValueError(f"Checkpoint de captura incorrecto en la línea {number}.")
             if type(row.get("context_only")) is not bool:
                 raise ValueError(f"Se requiere context_only booleano en la línea {number}.")
-            if row["context_only"] or "visibilidad_laboratorio" not in row:
+            if row["context_only"]:
+                continue
+            # El grabador conserva la captura anterior aunque falle la reconstrucción de capas.
+            before, previous = previous, row
+            if "visibilidad_laboratorio" not in row:
                 continue
             evidence = row["visibilidad_laboratorio"]
             if not isinstance(evidence, dict) or type(evidence.get("reconstruccion_rgb")) is not bool:
@@ -63,12 +79,17 @@ def load_session(directory):
                 continue
             if type(evidence.get("version")) is not int or evidence["version"] != REFERENCE_VERSION:
                 raise ValueError(f"Formato de visibilidad incompatible en la línea {number}.")
-            path = directory / row["archivo"]
-            if path.resolve().parent != directory or path.is_symlink() or path.suffix != ".rgb":
-                raise ValueError("Captura fuera de la sesión privada.")
-            frame = ScreenFrame(row["fotograma"], 160, 144, path.read_bytes())
-            if frame.sha256 != row["sha256"]:
-                raise ValueError("La huella de la captura no coincide.")
+            frame = read_capture(directory, row)
+            if "propuesta_npc" in row:
+                interaction = row["propuesta_npc"]
+                if (not isinstance(interaction, dict) or before is None
+                        or before["fotograma"] >= frame_number
+                        or interaction.get("antes_sha256") != before["sha256"]):
+                    raise ValueError(f"Referencia previa de NPC incorrecta en la línea {number}.")
+                box = npc_interaction_box(read_capture(directory, before), before.get("referencia_oam", []),
+                                          frame, row.get("referencia_oam", []))
+                if box is None or list(box) != interaction.get("box"):
+                    raise ValueError(f"Interacción de NPC incompatible en la línea {number}.")
             check_visible_cells(frame, evidence.get("celdas", []))
             row.setdefault("checkpoint_sha256", metadata["checkpoint_sha256"])
             rows[frame_number] = row
