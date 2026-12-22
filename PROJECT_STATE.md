@@ -2503,3 +2503,14 @@ El checkpoint archivado en la primera transición tiene el mismo identificador d
 El recuento privado `phase2-0jg5hl6g` mantiene 182 de 500 imágenes, las cinco escenas y 42 muestras sin ubicación. Entre las 14 entidades siguen pendientes 80 revisiones y 20 positivos de elementos interactivos en al menos dos secuencias. Faltan la referencia de ventana y glifos en los 14 campos OCR. Se mantienen los umbrales originales. Pasaron 372 pruebas con un aviso de SDL2, `pip check`, `scripts/check_git.py` y `git diff --check`.
 
 La fase 2 sigue abierta. Al recuperar el acceso de lectura, ejecutar `--run` para repetir dos veces el tramo en laboratorio, revisar las ubicaciones y conservar como pendientes las muestras sin reconstrucción RGB. Grabar una ventana independiente para entrenamiento y repetir los controles privados pendientes. Faltan el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Cotejo de estados en la reproducción de las transiciones
+
+Amplié la utilidad privada `vision/transition-replay-_bdthjgx/replay.py`. En laboratorio compara el checkpoint completo de la primera transición con el archivado y los estados finales de dos reproducciones independientes entre sí. Distingue coincidencia con una propuesta previa, discrepancia, ausencia de propuesta y ubicación pendiente por falta de reconstrucción RGB. Conserva las etiquetas originales.
+
+Desde la raíz del proyecto, `--test --synthetic` rechazó las doce alteraciones de tiempo o huella y ejecutó la reproducción doble con PyBoy y el cartucho sintético de las pruebas. Detectó un estado intermedio sustituido por el inicial, distinguió las propuestas coincidentes y discrepantes y dejó pendientes las ubicaciones al simular una reconstrucción fallida incluso con un valor de mapa presente. La ejecución privada con `--run` devolvió `PermissionError` al acceder a la ROM. La revisión automática rechazó el reintento porque falló la solicitud de aprobación. Las seis ubicaciones siguen sin verificar.
+
+El recuento privado `phase2-5e2_l1o6` mantiene 182 de 500 imágenes y las cinco escenas, con las transiciones sin ubicación. Entre las 14 entidades siguen pendientes 80 revisiones de elementos interactivos y 20 positivos en al menos dos secuencias. Faltan la referencia de ventana y glifos en los 14 campos OCR. Se conservaron los umbrales originales. Pasaron 372 pruebas con un aviso de SDL2, `pip check`, `scripts/check_git.py` y `git diff --check`.
+
+La fase 2 sigue abierta. Al recuperar el acceso de lectura, ejecutar `--run` y revisar las dos transiciones y los cuatro combates. Grabar una ventana independiente para entrenamiento y repetir los controles privados pendientes. Faltan el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria con `--frozen`.
