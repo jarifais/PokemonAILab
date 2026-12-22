@@ -666,11 +666,14 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
         replay()
     session.write_bytes(plan)
     last = json.loads(records.splitlines()[-1])
-    for record in [last, *(last["control_a"][k] for k in ("antes", "durante", "sin_boton_durante",
-                                                           "sin_boton_despues"))]:
-        path = output / record["archivo"]
-        original = path.read_bytes()
-        path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
-        with pytest.raises(ValueError, match="imagen"):
-            replay()
-        path.write_bytes(original)
+    with monkeypatch.context() as preflight:
+        preflight.setattr(phase2_replay, "locate_red", forbidden)
+        for record in [last, *(last["control_a"][k] for k in ("antes", "durante", "sin_boton_durante",
+                                                              "sin_boton_despues"))]:
+            path = output / record["archivo"]
+            original = path.read_bytes()
+            for damaged in (bytes([original[0] ^ 1]) + original[1:], original[:-1]):
+                path.write_bytes(damaged)
+                with pytest.raises(ValueError, match="imagen"):
+                    replay()
+            path.write_bytes(original)

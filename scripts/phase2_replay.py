@@ -66,16 +66,22 @@ def match_plan_captures(steps, frames, *, start_frame=0):
     return indices
 
 
-def _read_final_rgb(source, number, name, digest):
-    path = source / f"{number}.rgb"
-    if name != path.name or path.is_symlink() or not path.is_file():
-        raise ValueError("El archivo de la captura final debe ser local y corresponder a su fotograma.")
+def _read_rgb(path, digest, description):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"El archivo de {description} debe ser local.")
     rgb_size = 160 * 144 * 3
     with path.open("rb") as stream:
         rgb = stream.read(rgb_size + 1)
     if len(rgb) != rgb_size or hashlib.sha256(rgb).hexdigest() != digest:
-        raise ValueError("La imagen de la captura final no coincide con el manifiesto.")
+        raise ValueError(f"La imagen de {description} no coincide con el manifiesto.")
     return rgb
+
+
+def _read_final_rgb(source, number, name, digest):
+    path = source / f"{number}.rgb"
+    if name != path.name:
+        raise ValueError("El archivo de la captura final debe corresponder a su fotograma.")
+    return _read_rgb(path, digest, "la captura final")
 
 
 def check_boot_captures(directory, reference_steps, *, rom_sha256):
@@ -234,19 +240,24 @@ def replay_idle(emulator, hold, wait, interval, source, context, regions=(), *, 
     return idle, result
 
 
-def check_control_timing(event, final, hold, wait):
-    """Comprueba los tiempos declarados de las ramas antes de reproducirlas."""
+def check_control_evidence(source, event, final, hold, wait):
+    """Comprueba tiempos y archivos de las ramas antes de reproducirlas."""
     control = event["control_a"]
     if (not isinstance(control, dict) or control.get("requiere_revision") is not True
             or type(control.get("difiere_durante")) is not bool
             or type(control.get("difiere_despues")) is not bool):
         raise ValueError("Indicadores inválidos en el control A.")
+    directory = LocalStorage(source).directory("controles_a", create=False)
     for label, number in (("antes", final - hold - 1 - wait), ("durante", final - 1 - wait),
                           ("sin_boton_durante", final - 1 - wait), ("sin_boton_despues", final)):
         record = control.get(label)
         if (not isinstance(record, dict) or type(record.get("fotograma")) is not int
                 or record["fotograma"] != number):
             raise ValueError(f"Fotograma inválido de {label} en el control A.")
+        path = directory / f"{final}-{label}.rgb"
+        if record.get("archivo") != path.relative_to(source).as_posix():
+            raise ValueError(f"Archivo inválido de {label} en el control A.")
+        _read_rgb(path, record.get("sha256"), f"la muestra {label} del control A")
 
 
 def verify_control(source, event, idle, held, after):
@@ -415,7 +426,7 @@ class ReplayEvidence:
         if control_frames != extra:
             raise ValueError("La duración declarada de los controles A no coincide con los pasos del plan.")
         for final, (hold, wait) in expected_controls.items():
-            check_control_timing(controls[final], final, hold, wait)
+            check_control_evidence(source, controls[final], final, hold, wait)
         for number, name in final_files.items():
             _read_final_rgb(source, number, name, wanted[number])
         if controls and metadata.get("mode") != EmulatorMode.LABORATORY.value:
