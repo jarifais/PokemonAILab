@@ -391,6 +391,7 @@ class ReplayEvidence:
         checkpoint = Checkpoint.from_bytes(data)
         if metadata["rom_sha256"] != checkpoint.rom_sha256:
             raise ValueError("La reproducción corresponde a otra ROM.")
+        has_context_schedule = "context_step" in metadata
         wanted = {}
         controls = {}
         context_records = {}
@@ -405,8 +406,11 @@ class ReplayEvidence:
             number = event["fotograma"]
             if type(number) is not int or number <= checkpoint.frame_number or number in wanted:
                 raise ValueError("Fotograma de reproducción inválido o duplicado.")
-            if "checkpoint_sha256" in event and event["checkpoint_sha256"] != checkpoint_hash:
+            if ((has_context_schedule or "checkpoint_sha256" in event)
+                    and event.get("checkpoint_sha256") != checkpoint_hash):
                 raise ValueError("La captura no corresponde al checkpoint de la sesión.")
+            if has_context_schedule and "context_only" not in event:
+                raise ValueError("Falta la marca de contexto de la captura.")
             wanted[number] = event["sha256"]
             is_context = event.get("context_only", False)
             if type(is_context) is not bool:
@@ -499,7 +503,7 @@ class ReplayEvidence:
             if not all(number in context_records for number in samples[:-1]):
                 raise ValueError("Falta una imagen de contexto del control A.")
             control_intervals[final] = interval
-        if "context_step" in metadata and context_records.keys() != set(expected_context):
+        if has_context_schedule and context_records.keys() != set(expected_context):
             raise ValueError("Las capturas de contexto no coinciden con el intervalo de la sesión.")
         context = {}
         for number, record in context_records.items():
