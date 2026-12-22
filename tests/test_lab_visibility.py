@@ -185,11 +185,38 @@ def test_npc_proposal_requires_four_visible_tiles_in_one_group(scripts, change):
         for i, (x, y) in enumerate([(16, 16), (8, 16), (8, 24), (16, 24)])
     ]
     row = {"visibilidad_laboratorio": {"celdas": [], "sprites": sprites},
+           "referencia_oam": [dict(tile, opaque_mask="01" * 64) for tile in sprites],
            "propuesta_npc": {"box": [8, 16, 16, 16], "antes_sha256": "anterior"}}
     assert proposals(row, []) == [
         {"entity": Entity.NPC, "box": [8, 16, 16, 16], "referencias": ["anterior"]},
     ]
     sprites[-1].update(change)
+    assert proposals(row, []) == []
+
+
+@pytest.mark.parametrize("change", [
+    {"opaque_mask": "00" + "01" * 63},
+    {"opaque_mask": "01" * 63},
+    {"opaque_mask": "02" * 64},
+    {"opaque_mask": None},
+    {"slot": 8},
+    {"box": [16, 16, 8, 8]},
+])
+def test_visible_npc_pixels_must_be_opaque_in_matching_oam_tile(scripts, change):
+    from propose_lab_annotations import proposals
+
+    tiles = [
+        {"slot": i, "box": [x, y, 8, 8], "opaque_mask": "01" * 64}
+        for i, (x, y) in enumerate(((8, 8), (16, 8), (8, 16), (16, 16)), 4)
+    ]
+    sprites = [{"slot": t["slot"], "box": t["box"], "mascara_visible": "01" + "00" * 63}
+               for t in tiles]
+    row = {"visibilidad_laboratorio": {"celdas": [], "sprites": sprites},
+           "referencia_oam": tiles, "propuesta_npc": {"box": [8, 8, 16, 16], "antes_sha256": "previa"}}
+    assert len(proposals(row, [])) == 1
+    assert proposals(row | {"referencia_oam": []}, []) == []
+    assert proposals(row | {"referencia_oam": tiles + [tiles[0]]}, []) == []
+    tiles[0].update(change)
     assert proposals(row, []) == []
 
 

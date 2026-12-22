@@ -136,16 +136,29 @@ def pattern_from(row, box, anchors=None):
         raise ValueError("La referencia contiene celdas sin visibilidad comprobada.") from error
 
 
-def visible_npc(box, sprites):
-    """Exige al menos un píxel visible en cada una de las cuatro piezas del NPC."""
+def tile_mask(value):
+    if isinstance(value, str) and re.fullmatch(r"(?:00|01){64}", value):
+        return bytes.fromhex(value)
+    return None
+
+
+def visible_npc(box, sprites, oam):
+    """Cada pieza del NPC debe mostrar al menos un píxel opaco de su referencia OAM."""
     x, y, width, height = box
     if (width, height) != (16, 16) or not (0 <= x <= 144 and 0 <= y <= 80):
         return False
+    references = {tile["slot"]: tile for tile in oam}
+    if len(references) != len(oam):
+        return False
     visible = []
     for tile in sprites:
-        mask = tile.get("mascara_visible")
-        if (isinstance(mask, str) and re.fullmatch(r"(?:00|01){64}", mask)
-                and "01" in mask):
+        reference = references.get(tile["slot"])
+        if reference is None or reference["box"] != tile["box"]:
+            continue
+        mask = tile_mask(tile.get("mascara_visible"))
+        opaque = tile_mask(reference.get("opaque_mask"))
+        # La oclusión puede ocultar un píxel opaco, pero nunca revelar uno transparente.
+        if mask and opaque and any(mask) and all(v <= o for v, o in zip(mask, opaque, strict=True)):
             visible.append(tile)
     return any((left, top) == (x, y) for _, left, top in npc_groups(visible))
 
@@ -164,7 +177,7 @@ def proposals(row, patterns):
                 result.setdefault((entity, x, y, width, height), set()).add(source)
     if interaction := row.get("propuesta_npc"):
         x, y, width, height = interaction["box"]
-        if visible_npc(interaction["box"], evidence["sprites"]):
+        if visible_npc(interaction["box"], evidence["sprites"], row.get("referencia_oam", [])):
             result.setdefault((Entity.NPC, x, y, width, height), set()).add(interaction["antes_sha256"])
     return [{"entity": entity, "box": [x, y, width, height], "referencias": sorted(sources)}
             for (entity, x, y, width, height), sources in sorted(result.items())]
