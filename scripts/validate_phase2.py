@@ -188,7 +188,10 @@ def item_mask_coverage(corpus, config):
 
 def coverage_matrix(corpus, config):
     test = [row for row in corpus if row.split == "prueba"]
-    scenes = {scene: {"frames": 0, "reviewed": 0, "locations": set()} for scene in Scene}
+    scenes = {
+        scene: {"frames": 0, "reviewed": 0, "locations": set(), "frames_without_location": 0}
+        for scene in Scene
+    }
     review = {
         scene: {"complete": 0, "partial": 0, "none": 0, "exhaustive_frames": dict.fromkeys(Entity, 0)}
         for scene in Scene
@@ -240,6 +243,8 @@ def coverage_matrix(corpus, config):
         scene["reviewed"] += int(row.reviewed)
         if row.location != UNKNOWN_LOCATION:
             scene["locations"].add(row.location)
+        else:
+            scene["frames_without_location"] += 1
         spec = config.get("annotations", {}).get(row.frame.sha256, {}) if row.reviewed else {}
         scope, expected = entity_annotations(row.frame, spec)
         for label in Entity:
@@ -337,9 +342,12 @@ def coverage_matrix(corpus, config):
                 0, MIN_TEST_LOCATIONS - len({location for scene in scenes.values() for location in scene["locations"]})
             ),
             "missing_scenes": [scene for scene in REQUIRED_SCENES if not support[scene]],
+            "scenes_only_without_location": [
+                scene for scene in REQUIRED_SCENES if support[scene] and not scenes[scene]["locations"]
+            ],
             "unreviewed_frames": sum(not row.reviewed for row in test),
             "frames_without_sequence": sum(row.sequence is None for row in test),
-            "frames_without_location": sum(row.location == UNKNOWN_LOCATION for row in test),
+            "frames_without_location": sum(scene["frames_without_location"] for scene in scenes.values()),
             "insufficient_entities": [
                 label for label, counts in entities.items()
                 if counts["missing_positives"] or counts["missing_sequences"] or counts["needs_negative"]

@@ -398,7 +398,10 @@ def test_unknown_location_contributes_examples_without_inflating_diversity(audit
         for row in rows
     }
     report = audit(rows, {"annotations": annotations})
-    assert report["scenes"][Scene.MAP] == {"locations": ["bosque"], "frames": 2, "reviewed": 2}
+    assert report["scenes"][Scene.MAP] == {
+        "locations": ["bosque"], "frames": 2, "reviewed": 2, "frames_without_location": 1,
+    }
+    assert report["gaps"]["scenes_only_without_location"] == []
     assert report["gaps"]["frames_without_location"] == 1
     assert report["gaps"]["missing_corpus_frames"] == 498
     assert report["gaps"]["missing_test_locations"] == 1
@@ -410,7 +413,10 @@ def test_unknown_location_contributes_examples_without_inflating_diversity(audit
     assert gaps["missing_corpus_frames"] == 497
     assert gaps["missing_test_locations"] == 1
     test = VisualSample(Scene.DIALOGUE, "prueba", "s3", "cueva", ScreenFrame(3, 1, 1, bytes(3)))
-    assert audit([*rows, training, test], {})["gaps"]["missing_test_locations"] == 0
+    transition = VisualSample(Scene.TRANSITION, "prueba", "s4", "sin-localizar", ScreenFrame(4, 1, 1, bytes(3)))
+    gaps = audit([*rows, training, test, transition], {})["gaps"]
+    assert gaps["missing_test_locations"] == 0
+    assert gaps["scenes_only_without_location"] == [Scene.TRANSITION]
 
 
 def test_entity_diversity_counts_reviewed_crops_and_groups_by_session_and_sequence(audit):

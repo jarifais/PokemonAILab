@@ -2061,3 +2061,14 @@ Al retirar los 42 fotogramas sin ubicación identificada, desaparecen todas las 
 El recuento privado `phase2-9md_myq3` confirmó 182 imágenes de desarrollo, 165 de prueba en cinco escenas y 154 referencias para 14 campos OCR. Trece de las 14 entidades completan los mínimos de cobertura. Para los elementos interactivos faltan 80 revisiones y 20 positivos repartidos en al menos dos secuencias. Siguen vigentes los umbrales de aceptación. Pasaron `python -m pip check`, `python -m pytest -q` (356 pruebas y un aviso de SDL2) y `python scripts/check_git.py`.
 
 La ROM y la sesión candidata devolvieron `PermissionError`. La revisión automática rechazó el reintento porque falló la solicitud de aprobación. Al recuperar el acceso de lectura, ejecutar la calibración aislada, cotejar las 15 capturas del PC y repetir los dos controles direccionales. Después, grabar transiciones a combate en ubicaciones nuevas, importar el contexto y comprobar la continuidad. Siguen pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.
+
+
+### 22 de diciembre de 2026 · Escenas sin ubicación identificada
+
+El validador desglosa por escena los fotogramas de prueba sin ubicación identificada y enumera las escenas con ejemplos exclusivamente sin localizar. La prueba sintética distingue una escena ausente, una con ubicaciones mixtas y una con todos sus ejemplos sin localizar. Comprueba también que el diagnóstico sigue apareciendo cuando el conjunto supera el mínimo global de ubicaciones.
+
+El recuento privado `phase2-gju8u7q3` confirmó 42 fotogramas sin localizar, repartidos entre 14 de mapa, 26 de combate y las dos transiciones. El conjunto de desarrollo contiene 182 imágenes y alcanza el mínimo global de ubicaciones, pero le faltan 318 imágenes para alcanzar 500. Los 165 fotogramas de prueba cubren las cinco escenas y aportan 154 referencias para 14 campos OCR. En los 14 campos hay al menos un carácter sin referencia exacta inequívoca. Trece de las 14 entidades completan los mínimos de cobertura. Para elementos interactivos faltan 80 revisiones y 20 positivos en al menos dos secuencias.
+
+Pasaron `python -m pip check`, `python -m pytest -q` (356 pruebas y un aviso de SDL2), `python scripts/check_git.py` y `git diff --check`. El desglose es informativo y se conservan los criterios de aceptación.
+
+La calibración aislada, el cotejo del PC y los controles direccionales se detuvieron por `PermissionError`. La revisión automática rechazó el reintento porque falló la solicitud de aprobación. Al recuperar el acceso de lectura a la ROM y a la sesión candidata, repetir esas tres comprobaciones. Después, grabar transiciones a combate en ubicaciones nuevas e incorporar y comprobar su contexto. Siguen pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.
