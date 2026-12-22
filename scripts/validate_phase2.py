@@ -393,9 +393,14 @@ def check_training_references(config, corpus):
             if not isinstance(character, str) or len(character) != 1 or (width, height) != (8, 8):
                 raise ValueError(f"{label} requiere un solo carácter y una caja de 8 × 8.")
 
-    for label in ("window", "battle_intro"):
-        if config.get(label) is not None:
-            check(label, config[label])
+    for label, model in (("window", WindowGeometry), ("battle_intro", BattleIntroPattern)):
+        spec = config.get(label)
+        if spec is not None:
+            check(label, spec)
+            try:
+                model(training[spec["sha256"]], Box(*spec["box"]))
+            except ValueError as error:
+                raise ValueError(f"Referencia de entrenamiento inválida en {label}. {error}") from error
     for label in ("templates", "glyphs", "terrain", "sprite_background"):
         for index, spec in enumerate(config.get(label, [])):
             check(f"{label}[{index}]", spec, glyph=label == "glyphs")

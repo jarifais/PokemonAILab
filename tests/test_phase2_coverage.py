@@ -21,6 +21,7 @@ def audit(monkeypatch):
     None, "manifest", "config", "config_duplicate", "config_root", "context", "context_denied",
     "glyph_from_test", "glyph_missing",
     "glyph_outside", "glyph_size", "glyph_label",
+    "window_width", "window_height", "battle_intro",
 ])
 def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, monkeypatch, capsys, failure):
     import validate_phase2 as validator
@@ -43,6 +44,11 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
     glyph_sha = {"glyph_from_test": frame.sha256, "glyph_missing": "0" * 64}.get(failure, training.sha256)
     box = {"glyph_outside": [156, 0, 8, 8], "glyph_size": [0, 0, 7, 8]}.get(failure, [152, 136, 8, 8])
     spec = {"glyphs": [{"character": "77" if failure == "glyph_label" else "7", "sha256": glyph_sha, "box": box}]}
+    if failure in ("window_width", "window_height"):
+        size = [15, 16] if failure == "window_width" else [16, 15]
+        spec["window"] = {"sha256": training.sha256, "box": [0, 0, *size]}
+    if failure == "battle_intro":
+        spec["battle_intro"] = {"sha256": training.sha256, "box": [0, 0, 16, 16]}
     invalid_configs = {
         "config": "{",
         "config_duplicate": '{"annotations": {"sample": {}, "sample": {"exhaustive_entities": true}}}',
@@ -90,6 +96,10 @@ def test_coverage_only_never_starts_emulator_or_regressions(audit, tmp_path, mon
         assert "glyphs[0]" in report["evaluation_error"] and "entrenamiento" in report["evaluation_error"]
     if failure in ("glyph_outside", "glyph_size", "glyph_label"):
         assert "glyphs[0]" in report["evaluation_error"]
+    if failure in ("window_width", "window_height"):
+        assert "window" in report["evaluation_error"] and "16 × 16" in report["evaluation_error"]
+    if failure == "battle_intro":
+        assert "battle_intro" in report["evaluation_error"] and "figura y fondo" in report["evaluation_error"]
     assert "human_isolation" not in report and "regression" not in report
 
 
