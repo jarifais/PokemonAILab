@@ -387,3 +387,10 @@ def test_replay_checks_real_emulator_hash_and_button_timing(tmp_path, monkeypatc
         path.write_text("\n".join(map(json.dumps, [*valid_entries, bad_capture])), encoding="utf-8")
         with pytest.raises(ValueError, match=message):
             phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)
+
+    context_file = tmp_path / f"{context.frame_number}.rgb"
+    context_entry = dict(valid_entries[0], context_only=True, archivo=context_file.name, checkpoint_sha256=sha256)
+    path.write_text("\n".join(map(json.dumps, [context_entry, valid_entries[1]])), encoding="utf-8")
+    context_file.write_bytes(context.rgb[:-1])
+    with pytest.raises(ValueError, match="imagen de la captura de contexto"):
+        phase2_replay.ReplayEvidence(tmp_path, [row]).covers(("s", "q"), context)

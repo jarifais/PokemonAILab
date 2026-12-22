@@ -366,7 +366,7 @@ class ReplayEvidence:
             raise ValueError("La reproducción corresponde a otra ROM.")
         wanted = {}
         controls = {}
-        context = {}
+        context_records = {}
         final_files = {}
         unclassified_frames = set()
         captures = source / "captures.jsonl"
@@ -389,9 +389,8 @@ class ReplayEvidence:
                 unclassified_frames.add(number)
             elif not is_context:
                 final_files[number] = event.get("archivo")
-            if (is_context and event.get("archivo") == f"{number}.rgb"
-                    and event.get("checkpoint_sha256") == checkpoint_hash):
-                context[number] = event["sha256"]
+            if is_context:
+                context_records[number] = event
             if "control_a" in event:
                 if event.get("context_only") is not False or event.get("checkpoint_sha256") != checkpoint_hash:
                     raise ValueError("El control A debe corresponder a la captura final del mismo checkpoint.")
@@ -467,11 +466,16 @@ class ReplayEvidence:
             stride = interval or wait
             if samples != [*range(release + stride, final, stride), final]:
                 raise ValueError("El contexto del control A no respeta el intervalo.")
-            for number in samples[:-1]:
-                if number not in context:
-                    raise ValueError("Falta una imagen de contexto del control A.")
-                _read_rgb(source / f"{number}.rgb", context[number], "la muestra de contexto del control A")
+            if not all(number in context_records for number in samples[:-1]):
+                raise ValueError("Falta una imagen de contexto del control A.")
             control_intervals[final] = interval
+        context = {}
+        for number, record in context_records.items():
+            path = source / f"{number}.rgb"
+            if record.get("archivo") != path.name or record.get("checkpoint_sha256") != checkpoint_hash:
+                raise ValueError("La captura de contexto debe corresponder a su fotograma y al checkpoint de la sesión.")
+            context[number] = wanted[number]
+            _read_rgb(path, context[number], "la captura de contexto")
         summary = {"controles": len(controls), "difieren_durante": 0, "difieren_despues": 0,
                    "contexto": []}
         if regions:
