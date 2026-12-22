@@ -426,12 +426,17 @@ class ReplayEvidence:
                 raise ValueError(f"La captura final del paso {index} no coincide con la huella del plan.")
         expected_controls = {}
         control_frames = 0
+        step_start = checkpoint.frame_number
         for index, step in enumerate(steps):
+            button, hold, wait = _step_timing(step)
+            release = step_start + (hold + 1 if button else 0)
+            if bisect_right(capture_numbers, step_start) != bisect_right(capture_numbers, release):
+                raise ValueError(f"Captura fuera de la espera causal del plan en el paso {index}.")
+            step_start = release + wait
             requested = step.get("control_a", False)
             if type(requested) is not bool:
                 raise ValueError("La marca de control A del plan debe ser booleana.")
             if requested:
-                button, hold, wait = _step_timing(step)
                 if button is not Button.A or index not in schedule:
                     raise ValueError("El control A exige una pulsación A con captura.")
                 expected_controls[schedule[index]] = (index, hold, wait)

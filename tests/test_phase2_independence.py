@@ -380,6 +380,8 @@ def test_replay_checks_real_emulator_hash_and_button_timing(tmp_path, monkeypatc
     plan.write_text(json.dumps(metadata), encoding="utf-8")
     valid_entries = [dict(steps[0], sha256=context.sha256), steps[1]]
     for bad_capture, message in (
+        (dict(fotograma=481, sha256=context.sha256), "espera causal"),
+        (dict(fotograma=483, sha256=context.sha256), "espera causal"),
         (dict(fotograma=scored.frame_number + 1, sha256=context.sha256, context_only=True), "fuera de la duración"),
         (dict(fotograma=context.frame_number + 1, sha256=context.sha256, checkpoint_sha256="0" * 64),
          "captura.*checkpoint"),
