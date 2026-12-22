@@ -698,8 +698,16 @@ def test_fade_cannot_resume_after_a_recognized_panel(panel, expected):
     assert observe(15, bright) is Scene.TRANSITION
 
 
-@pytest.mark.parametrize("fade", [False, True])
-def test_large_menu_closure_requires_fade_evidence_outside_panel(fade):
+@pytest.mark.parametrize("changed, brighter, expected", [
+    (0, 0, Scene.MAP),
+    (64, 0, Scene.MAP),
+    (4927, 0, Scene.MAP),
+    (4928, 0, Scene.TRANSITION),
+    (5000, 401, Scene.MAP),
+    (5000, 400, Scene.TRANSITION),
+    (14080, 0, Scene.TRANSITION),
+])
+def test_large_menu_closure_requires_fade_evidence_outside_panel(changed, brighter, expected):
     terrain = np.tile(np.linspace(80, 200, 160, dtype=np.uint8), (144, 1))
     menu = terrain.copy()
     panel = Box(80, 0, 80, 112)
@@ -708,9 +716,14 @@ def test_large_menu_closure_requires_fade_evidence_outside_panel(fade):
     structural = StructuralSceneRecognizer(WindowGeometry(frame(menu), panel))
     reader = TemporalSceneRecognizer(structural)
     assert reader.observe(frame(menu)).scene is Scene.MENU
-    restored = frame(terrain - 40 if fade else terrain)
+    # Quedan 14.080 píxeles expuestos. El 35 % son 4.928.
+    exposed = np.ones_like(terrain, dtype=bool)
+    panel.crop(exposed).fill(False)
+    indices = np.flatnonzero(exposed)
+    terrain.flat[indices[:brighter]] += 40
+    terrain.flat[indices[brighter:changed]] -= 40
+    restored = frame(terrain)
     assert structural.observe(restored).scene is Scene.MAP
-    expected = Scene.TRANSITION if fade else Scene.MAP
     for number in (1, 2):
         assert reader.observe(ScreenFrame(number, 160, 144, restored.rgb)).scene is expected
 

@@ -355,6 +355,14 @@ class BattleIntroPattern:
         return bool(np.any((misses <= 0.12) & (extras <= 0.12)))
 
 
+def _is_fade(delta: np.ndarray) -> bool:
+    """Exige un cambio amplio de brillo y una dirección dominante."""
+    brighter = np.count_nonzero(delta >= 30)
+    darker = np.count_nonzero(delta <= -30)
+    changed = brighter + darker
+    return 100 * changed >= 35 * delta.size and 100 * max(brighter, darker) >= 92 * changed
+
+
 class TemporalSceneRecognizer:
     """Compara el fotograma actual con el anterior de la misma secuencia."""
 
@@ -434,14 +442,13 @@ class TemporalSceneRecognizer:
         if result.scene not in (Scene.MAP, Scene.UNKNOWN):
             return result
         # Un fundido conserva las posiciones y cambia el brillo en la misma dirección.
-        changed = np.abs(delta) >= 30
-        if changed.mean() >= 0.35 and max((delta >= 30).mean(), (delta <= -30).mean()) >= 0.92 * changed.mean():
-            # Cerrar un menú claro puede oscurecer sólo la parte del mapa que tapaba.
+        if _is_fade(delta):
+            # El cambio debe ser coherente también en el terreno que el menú dejaba visible.
             if was_menu and result.scene is Scene.MAP:
-                exposed = np.ones_like(changed)
+                exposed = np.ones_like(delta, dtype=bool)
                 for panel in self.recognizer.windows.locate(previous):
                     panel.crop(exposed).fill(False)
-                if exposed.any() and not changed[exposed].any():
+                if exposed.any() and not _is_fade(delta[exposed]):
                     return result
             self._last_flash = frame.frame_number
             return Observation(Scene.TRANSITION, 0.8, frame.frame_number, result.frame_sha256)
