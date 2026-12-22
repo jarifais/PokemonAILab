@@ -399,6 +399,29 @@ def test_unscored_predictions_are_not_false_positives(audit, monkeypatch):
     assert result["unscored_entities"]["objeto"]["detections"] == 0
 
 
+def test_scene_diversity_checks_locations_across_scenes_in_the_same_session(audit):
+    rows = [
+        VisualSample(scene, split, session, location, ScreenFrame(i, 1, 1, bytes([i] * 3)), sequence)
+        for i, (scene, split, session, location, sequence) in enumerate([
+            (Scene.MAP, "prueba", "a", "ruta", "s"),
+            (Scene.MAP, "prueba", "a", "ruta", "s"),
+            (Scene.MAP, "prueba", "b", "ruta", "s"),
+            (Scene.MAP, "prueba", "b", "ruta", None),
+            (Scene.DIALOGUE, "prueba", "a", "sin-localizar", "s"),
+            (Scene.MAP, "entrenamiento", "c", "casa", "otra"),
+        ])
+    ]
+    report = audit(rows, {})
+    assert report["scenes"][Scene.MAP]["frames"] == 4
+    diversity = report["scene_diversity"]
+    assert diversity[Scene.MAP] == {
+        "sequences": 2, "max_frames_per_sequence": 2,
+        "fully_located_sequences": 1, "frames_in_fully_located_sequences": 1,
+    }
+    assert diversity[Scene.DIALOGUE]["fully_located_sequences"] == 0
+    assert not any(diversity[Scene.MENU].values())
+
+
 def test_unknown_location_contributes_examples_without_inflating_diversity(audit):
     rows = [
         VisualSample(Scene.MAP, "prueba", f"s{i}", location, ScreenFrame(i, 1, 1, bytes([i] * 3)), "a", True)

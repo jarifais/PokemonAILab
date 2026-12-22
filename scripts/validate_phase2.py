@@ -237,7 +237,14 @@ def coverage_matrix(corpus, config):
         for field in sorted(NUMERIC_FIELDS | TEXT_FIELDS)
     }
     seen_ocr = set()
+    scene_sequences = {scene: Counter() for scene in Scene}
+    incomplete_locations = set()
     for row in test:
+        key = (row.session, row.sequence) if row.sequence else None
+        if key:
+            scene_sequences[row.scene][key] += 1
+            if row.location == UNKNOWN_LOCATION:
+                incomplete_locations.add(key)
         scene = scenes[row.scene]
         scene["frames"] += 1
         scene["reviewed"] += int(row.reviewed)
@@ -253,7 +260,6 @@ def coverage_matrix(corpus, config):
                 pending.setdefault(row.scene, Counter())[row.location] += 1
         if not row.reviewed:
             continue
-        key = (row.session, row.sequence) if row.sequence else None
         # La revisión de la escena no implica que se hayan enumerado sus entidades.
         status = "complete" if len(scope) == len(Entity) else "partial" if scope else "none"
         review[row.scene][status] += 1
@@ -322,6 +328,17 @@ def coverage_matrix(corpus, config):
     support = {scene: counts["frames"] for scene, counts in scenes.items()}
     report = {
         "scenes": scenes, "entities": entities, "ocr": ocr, "entity_review": review,
+        "scene_diversity": {
+            scene: {
+                "sequences": len(counts),
+                "max_frames_per_sequence": max(counts.values(), default=0),
+                "fully_located_sequences": len(counts.keys() - incomplete_locations),
+                "frames_in_fully_located_sequences": sum(
+                    n for key, n in counts.items() if key not in incomplete_locations
+                ),
+            }
+            for scene, counts in scene_sequences.items()
+        },
         "entity_diversity": {
             label: {
                 "positive_frames": positive_frames[label],

@@ -2457,3 +2457,14 @@ Al excluir cuatro secuencias completas por compartir sesión o ubicación con la
 El recuento privado `phase2-hcf8xquy` mantiene las cinco escenas, 318 imágenes pendientes para 500 y carencias de glifos en los 14 campos OCR. De las 14 entidades siguen pendientes 80 revisiones de elementos interactivos y 20 positivos en al menos dos secuencias. Se mantienen los umbrales originales. Pasaron 371 pruebas con un aviso de SDL2, `pip check`, `scripts/check_git.py` y `git diff --check`.
 
 La fase 2 sigue abierta. Los intentos de calibración, cotejo del PC y controles de carteles y dirección devolvieron errores de permisos. Cuando haya acceso de lectura, grabar una ventana completa en entrenamiento independiente, repetir los controles y capturar diálogos, combates y transiciones en varias secuencias con ubicación conocida. Siguen pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Diversidad de secuencias por escena
+
+El informe de cobertura incorpora `scene_diversity`. La prueba de regresión comprueba que una ubicación desconocida afecta a toda la secuencia, incluso entre escenas, y que dos sesiones con el mismo identificador de secuencia se cuentan por separado. El diagnóstico conserva los umbrales de aceptación.
+
+Cotejé el informe privado `phase2-wfrp4x90` agrupando directamente el manifiesto por sesión y secuencia de prueba. Seis de las nueve secuencias tienen ubicación conocida en todas sus muestras. Aportan 49 de los 165 fotogramas, distribuidos en 28 de mapa, 2 de diálogo, 9 de menú, 10 de combate y ninguna transición. El conjunto completo contiene las cinco escenas y 182 de las 500 imágenes necesarias. De las 14 entidades siguen pendientes 80 revisiones de elementos interactivos y 20 positivos repartidos entre al menos dos secuencias. Faltan la referencia de ventana y glifos en los 14 campos OCR.
+
+La comprobación privada de calibración verifica el nuevo desglose antes de comparar el resto con el informe archivado. Pasó el cotejo previo. La grabación, las 15 capturas del PC y los controles de carteles y dirección siguen pendientes por errores de permisos. Pasaron 372 pruebas con un aviso de SDL2, `pip check`, `scripts/check_git.py` y `git diff --check`.
+
+La fase 2 sigue abierta. Al recuperar el acceso de lectura, grabar una ventana independiente para entrenamiento y secuencias de transición a combate con ubicación conocida en todas sus muestras. Repetir los controles privados. Faltan el corpus definitivo nuevo, la configuración, la congelación y la validación satisfactoria con `--frozen`.
