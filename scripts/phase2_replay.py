@@ -234,6 +234,21 @@ def replay_idle(emulator, hold, wait, interval, source, context, regions=(), *, 
     return idle, result
 
 
+def check_control_timing(event, final, hold, wait):
+    """Comprueba los tiempos declarados de las ramas antes de reproducirlas."""
+    control = event["control_a"]
+    if (not isinstance(control, dict) or control.get("requiere_revision") is not True
+            or type(control.get("difiere_durante")) is not bool
+            or type(control.get("difiere_despues")) is not bool):
+        raise ValueError("Indicadores inválidos en el control A.")
+    for label, number in (("antes", final - hold - 1 - wait), ("durante", final - 1 - wait),
+                          ("sin_boton_durante", final - 1 - wait), ("sin_boton_despues", final)):
+        record = control.get(label)
+        if (not isinstance(record, dict) or type(record.get("fotograma")) is not int
+                or record["fotograma"] != number):
+            raise ValueError(f"Fotograma inválido de {label} en el control A.")
+
+
 def verify_control(source, event, idle, held, after):
     """Contrasta las dos ramas con sus imágenes y metadatos originales."""
     before, idle_held, idle_after = idle
@@ -382,7 +397,7 @@ class ReplayEvidence:
         final_frames = final_files.keys()
         if not final_frames <= expected_final <= final_frames | unclassified_frames:
             raise ValueError("Las capturas finales del manifiesto no coinciden con los pasos del plan.")
-        expected_controls = set()
+        expected_controls = {}
         control_frames = 0
         for index, step in enumerate(steps):
             requested = step.get("control_a", False)
@@ -392,13 +407,15 @@ class ReplayEvidence:
                 button, hold, wait = _step_timing(step)
                 if button is not Button.A or index not in schedule:
                     raise ValueError("El control A exige una pulsación A con captura.")
-                expected_controls.add(schedule[index])
+                expected_controls[schedule[index]] = (hold, wait)
                 control_frames += hold + 1 + wait
         step_regions = [control_regions(step) for step in steps]
-        if expected_controls != controls.keys():
+        if expected_controls.keys() != controls.keys():
             raise ValueError("Cada control A debe corresponder al fotograma final de su paso.")
         if control_frames != extra:
             raise ValueError("La duración declarada de los controles A no coincide con los pasos del plan.")
+        for final, (hold, wait) in expected_controls.items():
+            check_control_timing(controls[final], final, hold, wait)
         for number, name in final_files.items():
             _read_final_rgb(source, number, name, wanted[number])
         if controls and metadata.get("mode") != EmulatorMode.LABORATORY.value:

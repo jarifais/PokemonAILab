@@ -647,6 +647,12 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
         with pytest.raises(ValueError, match="control A"):
             replay()
         manifest.write_bytes(records)
+        rows = list(map(json.loads, records.splitlines()))
+        rows[1]["control_a"]["sin_boton_durante"]["fotograma"] += 1
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        with pytest.raises(ValueError, match="Fotograma inválido de sin_boton_durante"):
+            replay()
+        manifest.write_bytes(records)
         for offset in (-1, 1):
             metadata = json.loads(plan)
             metadata["control_frames"] += offset
