@@ -53,6 +53,35 @@ def test_lab_proposals_preserve_capture_origin(scripts, tmp_path, legacy):
             load_session(tmp_path)
 
 
+@pytest.mark.parametrize(("changes", "error"), [
+    ({"context_only": 0}, "context_only"),
+    ({"context_only": "false"}, "context_only"),
+    ({"visibilidad_laboratorio": None}, "reconstruccion_rgb"),
+    ({"visibilidad_laboratorio": {}}, "reconstruccion_rgb"),
+    ({"visibilidad_laboratorio": {"reconstruccion_rgb": "false", "version": 1}}, "reconstruccion_rgb"),
+    ({"visibilidad_laboratorio": {"reconstruccion_rgb": 1, "version": 1}}, "reconstruccion_rgb"),
+    ({"visibilidad_laboratorio": {"reconstruccion_rgb": True, "version": True}}, "incompatible"),
+])
+def test_lab_proposals_require_explicit_rgb_confirmation(scripts, tmp_path, changes, error):
+    from propose_lab_annotations import load_session
+
+    metadata = dict(mode="laboratorio", checkpoint_sha256="a" * 64)
+    (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
+    # Ninguna de estas filas debe provocar la apertura de un archivo RGB.
+    skipped = [
+        dict(fotograma=1, context_only=False),
+        dict(fotograma=2, context_only=True, visibilidad_laboratorio={"reconstruccion_rgb": True}),
+        dict(fotograma=3, context_only=False, visibilidad_laboratorio={"reconstruccion_rgb": False}),
+    ]
+    manifest = tmp_path / "captures.jsonl"
+    manifest.write_text("\n".join(map(json.dumps, skipped)), encoding="utf-8")
+    assert load_session(tmp_path) == {}
+    with manifest.open("a", encoding="utf-8") as file:
+        file.write("\n" + json.dumps(dict(fotograma=4, context_only=False) | changes))
+    with pytest.raises(ValueError, match=rf"{error}.*línea 4"):
+        load_session(tmp_path)
+
+
 def test_reconstruction_excludes_hidden_sprites_and_checks_rendered_pixels(scripts):
     from lab_visibility import verify_layers
 

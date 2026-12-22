@@ -32,11 +32,17 @@ def load_session(directory):
             if ((has_schedule or "checkpoint_sha256" in row)
                     and row.get("checkpoint_sha256") != metadata["checkpoint_sha256"]):
                 raise ValueError(f"Checkpoint de captura incorrecto en la línea {number}.")
-            evidence = row.get("visibilidad_laboratorio", {})
-            if row["context_only"] or not evidence.get("reconstruccion_rgb"):
+            if type(row.get("context_only")) is not bool:
+                raise ValueError(f"Se requiere context_only booleano en la línea {number}.")
+            if row["context_only"] or "visibilidad_laboratorio" not in row:
                 continue
-            if evidence.get("version") != REFERENCE_VERSION:
-                raise ValueError("La captura usa un formato de visibilidad incompatible.")
+            evidence = row["visibilidad_laboratorio"]
+            if not isinstance(evidence, dict) or type(evidence.get("reconstruccion_rgb")) is not bool:
+                raise ValueError(f"Se requiere reconstruccion_rgb booleano en la línea {number}.")
+            if not evidence["reconstruccion_rgb"]:
+                continue
+            if type(evidence.get("version")) is not int or evidence["version"] != REFERENCE_VERSION:
+                raise ValueError(f"Formato de visibilidad incompatible en la línea {number}.")
             path = directory / row["archivo"]
             if path.resolve().parent != directory or path.is_symlink() or path.suffix != ".rgb":
                 raise ValueError("Captura fuera de la sesión privada.")
