@@ -629,6 +629,17 @@ def test_item_mask_coverage_requires_training_and_a_valid_mask(audit):
     assert audit(rows, config)["entities"]["objeto"]["mask_coverage"] is None
 
 
+@pytest.mark.parametrize("config", [{}, {"window": None}])
+def test_missing_window_reference_is_reported_in_coverage_and_evaluation(audit, config):
+    from validate_phase2 import build_reader
+
+    frame = ScreenFrame(0, 1, 1, bytes(3))
+    rows = [VisualSample(Scene.MAP, "prueba", "a", "casa", frame)]
+    assert audit(rows, config)["gaps"]["missing_window_reference"] is True
+    with pytest.raises(ValueError, match="referencia `window`.*entrenamiento"):
+        build_reader(config, {})
+
+
 def test_item_variant_at_odd_position_needs_its_own_reference(audit):
     from validate_phase2 import build_reader
     from pokemonailab.visual_entities import Box

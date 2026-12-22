@@ -337,6 +337,7 @@ def coverage_matrix(corpus, config):
         },
         "baseline": majority_baseline(support),
         "gaps": {
+            "missing_window_reference": config.get("window") is None,
             "missing_corpus_frames": max(0, MIN_CORPUS_SIZE - len(corpus)),
             "missing_test_locations": max(
                 0, MIN_TEST_LOCATIONS - len({location for scene in scenes.values() for location in scene["locations"]})
@@ -414,7 +415,9 @@ def build_reader(config, training):
     def box(row):
         return Box(*row["box"])
 
-    window = config["window"]
+    window = config.get("window")
+    if window is None:
+        raise ValueError("La evaluación requiere una referencia `window` de un fotograma de entrenamiento.")
     geometry = WindowGeometry(frame(window), box(window))
     intro = config.get("battle_intro")
     intro_model = BattleIntroPattern(frame(intro), box(intro)) if intro else None
