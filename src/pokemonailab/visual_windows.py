@@ -400,7 +400,9 @@ class TemporalSceneRecognizer:
             self._mask_direction, self._mask_steps = 0, 0
         # Los barridos revelan o cubren la pantalla por bloques durante varios fotogramas.
         if self._mask_steps >= 2 and max((after == 0).mean(), (before == 0).mean()) >= 0.55:
-            self._last_wipe = frame.frame_number
+            # Una imagen repetida conserva el barrido, pero no prolonga la entrada en combate.
+            if direction:
+                self._last_wipe = frame.frame_number
             if result.scene in (Scene.MAP, Scene.UNKNOWN):
                 return Observation(Scene.TRANSITION, 0.75, frame.frame_number, result.frame_sha256)
         if result.scene is Scene.BATTLE:

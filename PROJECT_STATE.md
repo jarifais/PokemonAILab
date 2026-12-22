@@ -2690,3 +2690,14 @@ Pasaron `pip check` y 412 pruebas con un aviso de SDL2. La utilidad privada supe
 El informe de desarrollo `phase2-wb3950nv` de `--coverage-only` mantiene 182 de 500 imágenes y cinco escenas. Hay 42 fotogramas sin ubicación, incluidas las transiciones. De las 14 entidades, elemento interactivo necesita 80 revisiones y 20 positivos en al menos dos secuencias. Faltan la ventana de entrenamiento y glifos en los 14 campos OCR. Se conservaron los umbrales originales.
 
 La fase 2 sigue abierta. Recuperar la lectura de la ROM y ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para comprobar dos transiciones y cuatro combates. Grabar una ventana independiente y repetir los controles privados. Pendientes el corpus definitivo nuevo, la configuración, la congelación y la validación con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Duración del indicio de combate tras un barrido
+
+El lector temporal actualizaba el instante del último barrido al recibir imágenes idénticas. La regresión sintética `test_static_frames_do_not_extend_battle_entry_after_wipe` reprodujo un diálogo clasificado como combate 121 fotogramas después del último movimiento. Ahora sólo se actualiza ese instante cuando el barrido avanza. Tras tres repeticiones estáticas, el mismo diálogo aún se clasifica como combate a los 120 fotogramas y como diálogo a los 121. Se conserva el límite original.
+
+Pasaron `pip check` y 414 pruebas con un aviso de SDL2. La utilidad privada superó `--test --synthetic` y rechazó doce alteraciones. La opción `--run` devolvió `PermissionError` al acceder a la ROM. La revisión automática rechazó el reintento porque falló la solicitud de aprobación. Falta comprobar el comportamiento con transiciones reales.
+
+El informe de desarrollo `phase2-db_6usxz` de `--coverage-only` mantiene 182 de 500 imágenes y cinco escenas. Hay 42 fotogramas sin ubicación, incluidas las transiciones. De las 14 entidades, elemento interactivo necesita 80 revisiones y 20 positivos en al menos dos secuencias. Faltan la ventana de entrenamiento y glifos en los 14 campos OCR. Se conservaron los umbrales originales.
+
+La fase 2 sigue abierta. Recuperar la lectura de la ROM y ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para comprobar dos transiciones y cuatro combates. Grabar una ventana independiente y repetir los controles privados. Pendientes el corpus definitivo nuevo, la configuración, la congelación y la validación con `--frozen`.

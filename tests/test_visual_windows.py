@@ -603,6 +603,29 @@ def test_shifted_dialogue_requires_visible_corners_and_unbroken_top_edge(dx, dy)
     assert not menu.text and menu.dialogue_continuation is None
 
 
+@pytest.mark.parametrize("elapsed, expected", [(120, Scene.BATTLE), (121, Scene.DIALOGUE)])
+def test_static_frames_do_not_extend_battle_entry_after_wipe(elapsed, expected):
+    dialogue = np.full((144, 160), 255, dtype=np.uint8)
+    box = Box(0, 96, 160, 48)
+    window(dialogue, box)
+    dialogue[16:32, 16:32] = 0
+    structural = StructuralSceneRecognizer(WindowGeometry(frame(dialogue), box))
+    assert structural.observe(frame(dialogue)).scene is Scene.DIALOGUE
+    reader = TemporalSceneRecognizer(structural, max_gap=32)
+
+    def observe(number, image):
+        return reader.observe(ScreenFrame(number, 160, 144, frame(image).rgb)).scene
+
+    wipe = np.full_like(dialogue, 255)
+    for number, rows in enumerate((64, 80, 96)):
+        wipe[:rows] = 0
+        scene = observe(number, wipe)
+    assert scene is Scene.TRANSITION
+    for number in (34, 66, 98):
+        observe(number, wipe)
+    assert observe(2 + elapsed, dialogue) is expected
+
+
 def test_temporal_fade_requires_a_contiguous_sequence():
     pixels = np.full((144, 160), 220, dtype=np.uint8)
     window(pixels, Box(0, 96, 160, 48))
