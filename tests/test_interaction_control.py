@@ -693,6 +693,11 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
             session.write_text(json.dumps(metadata), encoding="utf-8")
             with pytest.raises(ValueError, match="duración"):
                 replay()
+        metadata = json.loads(plan)
+        metadata["steps"][0]["sha256"] = "0" * 64
+        session.write_text(json.dumps(metadata), encoding="utf-8")
+        with pytest.raises(ValueError, match="captura final del paso 0.*huella del plan"):
+            replay()
     metadata = json.loads(plan)
     metadata["steps"][1]["sha256"] = "0" * 64
     session.write_text(json.dumps(metadata), encoding="utf-8")
