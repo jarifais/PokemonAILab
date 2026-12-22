@@ -83,6 +83,11 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
     manifest.write_text("\n".join([*records, json.dumps(late_context)]), encoding="utf-8")
     with pytest.raises(ValueError, match="fuera de la duración del plan"):
         phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
+    for frame_number in (5, 7):
+        early_context = dict(json.loads(records[0]), fotograma=frame_number)
+        manifest.write_text("\n".join([*records[:-1], json.dumps(early_context), records[-1]]), encoding="utf-8")
+        with pytest.raises(ValueError, match="espera causal.*paso 1"):
+            phase2_replay.check_boot_captures(session, reference, rom_sha256=digest)
     ambiguous = '{"fotograma": 0, ' + records[-1][1:]
     manifest.write_text("\n".join([*records[:-1], ambiguous]), encoding="utf-8")
     with pytest.raises(ValueError, match="Clave duplicada.*fotograma"):

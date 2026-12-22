@@ -31,14 +31,17 @@ def capture_schedule(steps, *, start_frame=0):
     return schedule
 
 
-def _capture_timeline(steps, start_frame):
+def _capture_timeline(steps, start_frame, capture_numbers=()):
     if type(start_frame) is not int or start_frame < 0:
         raise ValueError("Fotograma inicial inválido.")
     schedule = {}
     number = start_frame
     for index, step in enumerate(steps):
         button, hold, wait = _step_timing(step)
-        number += wait + (hold + 1 if button else 0)
+        release = number + (hold + 1 if button else 0)
+        if bisect_right(capture_numbers, number) != bisect_right(capture_numbers, release):
+            raise ValueError(f"Captura fuera de la espera causal del plan en el paso {index}.")
+        number = release + wait
         if step.get("captura") is True:
             schedule[index] = number
     return schedule, number
@@ -109,6 +112,7 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
         raise ValueError("La duración declarada no coincide con el plan de arranque.")
 
     frames = []
+    capture_numbers = []
     previous = 0
     with manifest.open(encoding="utf-8") as entries:
         for line in entries:
@@ -121,9 +125,11 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
             if number > scheduled_end:
                 raise ValueError("El manifiesto contiene una captura fuera de la duración del plan.")
             previous = number
+            capture_numbers.append(number)
             if not is_context:
                 rgb = _read_final_rgb(source, number, event["archivo"], event["sha256"])
                 frames.append(ScreenFrame(number, 160, 144, rgb))
+    _capture_timeline(steps, 0, capture_numbers)
     indices = match_plan_captures(reference_steps, frames)
     if indices != list(schedule):
         raise ValueError("El manifiesto no contiene todas las capturas finales previstas.")
@@ -409,7 +415,7 @@ class ReplayEvidence:
                 or type(extra) is not int or not 0 <= extra <= metadata["planned_frames"]
                 or not 1 <= metadata["planned_frames"] + extra <= 120000):
             raise ValueError("El plan de reproducción excede el presupuesto.")
-        schedule, scheduled_end = _capture_timeline(steps, checkpoint.frame_number)
+        schedule, scheduled_end = _capture_timeline(steps, checkpoint.frame_number, capture_numbers)
         if scheduled_end - checkpoint.frame_number != metadata["planned_frames"]:
             raise ValueError("La duración declarada no coincide con los pasos del plan de reproducción.")
         if wanted and max(wanted) > scheduled_end:
@@ -426,13 +432,8 @@ class ReplayEvidence:
                 raise ValueError(f"La captura final del paso {index} no coincide con la huella del plan.")
         expected_controls = {}
         control_frames = 0
-        step_start = checkpoint.frame_number
         for index, step in enumerate(steps):
             button, hold, wait = _step_timing(step)
-            release = step_start + (hold + 1 if button else 0)
-            if bisect_right(capture_numbers, step_start) != bisect_right(capture_numbers, release):
-                raise ValueError(f"Captura fuera de la espera causal del plan en el paso {index}.")
-            step_start = release + wait
             requested = step.get("control_a", False)
             if type(requested) is not bool:
                 raise ValueError("La marca de control A del plan debe ser booleana.")
