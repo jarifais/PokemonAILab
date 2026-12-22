@@ -396,6 +396,10 @@ class ReplayEvidence:
         has_context_schedule = "context_step" in metadata
         if (has_context_schedule or "mode" in metadata) and metadata.get("mode") != EmulatorMode.LABORATORY.value:
             raise ValueError("La reproducción desde checkpoint requiere una sesión de laboratorio.")
+        expected_backend = {"emulator": checkpoint.backend, "version": checkpoint.backend_version}
+        if any((has_context_schedule or field in metadata) and metadata.get(field) != expected
+               for field, expected in expected_backend.items()):
+            raise ValueError("El emulador o la versión de la sesión no coincide con el checkpoint.")
         wanted = {}
         controls = {}
         context_records = {}

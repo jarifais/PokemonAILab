@@ -516,6 +516,14 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
         pytest.fail("La captura inválida debe rechazarse antes de abrir la ROM.")
 
     monkeypatch.setattr(phase2_replay, "locate_red", unexpected_rom_read)
+    session_file = output / "session.json"
+    for field in ("emulator", "version"):
+        incomplete = {key: value for key, value in session.items() if key != field}
+        for invalid in (incomplete, dict(session, **{field: "incompatible"})):
+            session_file.write_text(json.dumps(invalid), encoding="utf-8")
+            with pytest.raises(ValueError, match="emulador o la versión.*checkpoint"):
+                phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+    session_file.write_text(json.dumps(session), encoding="utf-8")
     for field, message in (
         ("checkpoint_sha256", "captura no corresponde al checkpoint"),
         ("context_only", "Falta la marca de contexto"),
