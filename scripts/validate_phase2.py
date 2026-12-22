@@ -398,7 +398,9 @@ def check_training_references(config, corpus):
         if spec is not None:
             check(label, spec)
             try:
-                model(training[spec["sha256"]], Box(*spec["box"]))
+                reference = model(training[spec["sha256"]], Box(*spec["box"]))
+                if label == "window" and not reference.has_corner_contrast:
+                    raise ValueError("Las cuatro esquinas juntas carecen de contraste.")
             except ValueError as error:
                 raise ValueError(f"Referencia de entrenamiento inválida en {label}. {error}") from error
     for label in ("templates", "glyphs", "terrain", "sprite_background"):

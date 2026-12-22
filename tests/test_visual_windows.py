@@ -25,6 +25,19 @@ def window(image, box):
         image[y+dy+2:y+dy+4, x+dx+1:x+dx+3+index] = 0
 
 
+@pytest.mark.parametrize("background", [0, 255])
+def test_uniform_corners_do_not_turn_a_blank_screen_into_windows(background):
+    pixels = np.full((144, 160), background, dtype=np.uint8)
+    blank = frame(pixels)
+    dialogue = Box(0, 96, 160, 48)
+    pixels[112:120, 32:80] = 255 - background
+    geometry = WindowGeometry(frame(pixels), dialogue)
+    assert geometry.locate(blank) == []
+    window(pixels, dialogue)
+    calibrated = WindowGeometry(frame(pixels), dialogue)
+    assert calibrated.locate(frame(pixels)) == [dialogue]
+
+
 def test_item_list_can_cover_top_right_corner_of_dialogue():
     dialogue = Box(0, 96, 160, 48)
     listing = Box(32, 16, 128, 88)

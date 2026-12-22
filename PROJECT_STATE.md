@@ -2437,3 +2437,12 @@ El validador instancia `WindowGeometry` y `BattleIntroPattern` para las referenc
 El recuento `phase2-nmegy0hg` cubre las cinco escenas, con las transiciones sin ubicación conocida. Faltan 318 imágenes para 500. De las 14 entidades, elemento interactivo sigue pendiente de revisión exhaustiva y de 20 positivos en al menos dos secuencias. Los 14 campos OCR presentan carencias de glifos. Se mantienen los umbrales de escena, entidad y OCR. Pasaron 368 pruebas con un aviso de SDL2 y `pip check`.
 
 La fase 2 sigue abierta. Al recuperar el acceso, grabar la calibración aislada, cotejar las 15 capturas del PC y repetir los controles de carteles y dirección. Quedan pendientes el corpus definitivo nuevo, su configuración, la congelación y la validación con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Falsas ventanas en pantallas uniformes
+
+Con un fotograma blanco de 160 × 144 como referencia y entrada, `WindowGeometry` calibrado en `Box(0, 96, 160, 48)` devolvía 29 070 cajas. Tras el cambio devuelve cero. Si las cuatro máscaras de esquina juntas contienen un único valor binario, el localizador se abstiene y el validador rechaza la referencia antes de congelar. Las regresiones cubren fondos blanco y negro, contenido interior sin marco y una ventana sintética con esquinas distinguibles.
+
+En desarrollo, la referencia auxiliar `assemble.w` conserva contraste. `StructuralSceneRecognizer(assemble.w)` acertó la escena de 165 de 165 muestras de prueba de `assemble.samples`. Esta comprobación auxiliar no acredita la independencia de la referencia. El recuento privado `phase2-rzzdb9yi` sigue indicando que falta `window`. Hay 182 de 500 imágenes y están representadas las cinco escenas exigidas. Entre las 14 entidades, elemento interactivo tiene 85 negativos, 80 revisiones pendientes y cero de los 20 positivos necesarios en dos secuencias como mínimo. Los 14 campos OCR presentan carencias de glifos. Los umbrales originales se mantienen.
+
+Pasaron 371 pruebas con un aviso de SDL2, `pip check`, `scripts/check_git.py` y `git diff --check`. El acceso de lectura sigue impidiendo grabar la calibración, cotejar las 15 capturas del PC y repetir los controles de carteles y dirección. Al recuperar el acceso, capturar un marco completo en una secuencia independiente de entrenamiento y repetir esos controles. La fase 2 sigue abierta, pendiente del corpus definitivo nuevo, configuración, congelación y validación satisfactoria con `--frozen`.

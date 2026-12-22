@@ -30,6 +30,11 @@ class WindowGeometry:
         self._left_edge = pixels[8:16, :8].copy() if box.height >= 24 else None
         self._right_edge = pixels[8:16, -8:].copy() if box.height >= 24 else None
 
+    @property
+    def has_corner_contrast(self) -> bool:
+        """Las cuatro máscaras juntas deben distinguir tinta y fondo."""
+        return bool(self._corners.any() and not self._corners.all())
+
     def partial_commands(self, frame: ScreenFrame) -> bool:
         """Comprueba el divisor del panel de órdenes cuando falta una esquina interior."""
         edge = self._left_edge
@@ -75,7 +80,7 @@ class WindowGeometry:
         return Box(max(dx, 0), 96 + dy, 160 - abs(dx), 48 - max(dy, 0))
 
     def locate(self, frame: ScreenFrame) -> list[Box]:
-        if frame.width % 8 or frame.height % 8:
+        if not self.has_corner_contrast or frame.width % 8 or frame.height % 8:
             return []
         width, height = frame.width // 8, frame.height // 8
         tiles = (luma(frame) < 128).reshape(height, 8, width, 8).transpose(0, 2, 1, 3)
