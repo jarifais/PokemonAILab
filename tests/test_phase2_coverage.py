@@ -672,6 +672,29 @@ def test_item_mask_coverage_requires_training_and_a_valid_mask(audit):
     assert audit(rows, config)["entities"]["objeto"]["mask_coverage"] is None
 
 
+@pytest.mark.parametrize("coordinate", range(4))
+def test_window_reference_must_recover_its_training_box(audit, coordinate):
+    from validate_phase2 import check_training_references
+    from pokemonailab.visual_entities import Box
+    from pokemonailab.visual_windows import WindowGeometry
+
+    pixels = bytearray(b"\xff" * (160 * 144 * 3))
+    for i, (x, y) in enumerate(((8, 8), (32, 8), (8, 24), (32, 24))):
+        offset = ((y + 3) * 160 + x + 2) * 3
+        pixels[offset:offset + 3 * (i + 1)] = bytes(3 * (i + 1))
+    frame = ScreenFrame(1, 160, 144, bytes(pixels))
+    rows = [VisualSample(Scene.MENU, "entrenamiento", "a", "casa", frame)]
+    coords = [8, 8, 32, 24]
+    config = {"window": {"sha256": frame.sha256, "box": coords}}
+    check_training_references(config, rows)
+    coords[coordinate] += 1
+    box = Box(*coords)
+    geometry = WindowGeometry(frame, box)
+    assert geometry.usable and box not in geometry.locate(frame)
+    with pytest.raises(ValueError, match="window.*localizar"):
+        check_training_references(config, rows)
+
+
 @pytest.mark.parametrize("config", [{}, {"window": None}])
 def test_missing_window_reference_is_reported_in_coverage_and_evaluation(audit, config):
     from validate_phase2 import build_reader

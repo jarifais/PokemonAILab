@@ -415,11 +415,18 @@ def check_training_references(config, corpus):
         if spec is not None:
             check(label, spec)
             try:
-                reference = model(training[spec["sha256"]], Box(*spec["box"]))
+                example = training[spec["sha256"]]
+                box = Box(*spec["box"])
+                reference = model(example, box)
                 if label == "window" and not reference.has_corner_contrast:
                     raise ValueError("Ninguna esquina tiene contraste interno.")
                 if label == "window" and reference.repeated_texture:
                     raise ValueError("Todas las celdas repiten la misma textura de esquina.")
+                if label == "window" and box not in reference.locate(example):
+                    raise ValueError(
+                        f"El detector no puede localizar la caja {spec['box']} en su propia captura. "
+                        "Comprueba el marco completo y su alineación con la cuadrícula de 8 × 8."
+                    )
             except ValueError as error:
                 raise ValueError(f"Referencia de entrenamiento inválida en {label}. {error}") from error
     for label in ("templates", "glyphs", "terrain", "sprite_background"):
