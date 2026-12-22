@@ -29,6 +29,11 @@ class WindowGeometry:
         self._top_edge = pixels[1:7, 9:15].copy() if box.width >= 24 else None
         self._left_edge = pixels[8:16, :8].copy() if box.height >= 24 else None
         self._right_edge = pixels[8:16, -8:].copy() if box.height >= 24 else None
+        # Comparar sólo el interior de las celdas que usa locate.
+        self.repeated_texture = False
+        if box.width % 8 == box.height % 8 == 0:
+            tiles = pixels.reshape(box.height // 8, 8, box.width // 8, 8).transpose(0, 2, 1, 3)
+            self.repeated_texture = bool(np.all(tiles[:, :, 1:7, 1:7] == self._corners[0]))
 
     @property
     def has_corner_contrast(self) -> bool:
@@ -38,7 +43,7 @@ class WindowGeometry:
     def partial_commands(self, frame: ScreenFrame) -> bool:
         """Comprueba el divisor del panel de órdenes cuando falta una esquina interior."""
         edge = self._left_edge
-        if (frame.width, frame.height) != (160, 144) or edge is None or not self.has_corner_contrast:
+        if (frame.width, frame.height) != (160, 144) or edge is None or not self.usable:
             return False
         if not edge.any(axis=1).all() or edge.all(axis=1).any():
             return False
@@ -58,7 +63,7 @@ class WindowGeometry:
 
     def shifted_dialogue(self, frame: ScreenFrame, dx: int, dy: int) -> Box | None:
         """Comprueba el marco visible en la posición indicada por las dos barras."""
-        if (frame.width, frame.height) != (160, 144) or self._top_edge is None or not self.has_corner_contrast:
+        if (frame.width, frame.height) != (160, 144) or self._top_edge is None or not self.usable:
             return None
         if not 1 <= abs(dx) + abs(dy) <= 8 or (dx and dy):
             return None
@@ -79,12 +84,18 @@ class WindowGeometry:
                     return None
         return Box(max(dx, 0), 96 + dy, 160 - abs(dx), 48 - max(dy, 0))
 
+    @property
+    def usable(self) -> bool:
+        return self.has_corner_contrast and not self.repeated_texture
+
     def locate(self, frame: ScreenFrame) -> list[Box]:
-        if not self.has_corner_contrast or frame.width % 8 or frame.height % 8:
+        if not self.usable or frame.width % 8 or frame.height % 8:
             return []
         width, height = frame.width // 8, frame.height // 8
         tiles = (luma(frame) < 128).reshape(height, 8, width, 8).transpose(0, 2, 1, 3)
         matches = np.all(tiles[None, :, :, 1:7, 1:7] == self._corners[:, None, None], axis=(3, 4))
+        if matches.all():
+            return []
         boxes = []
         for top, left in np.argwhere(matches[0]):
             for right in np.flatnonzero(matches[1, top, left+1:]) + left + 1:

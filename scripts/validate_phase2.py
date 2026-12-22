@@ -418,6 +418,8 @@ def check_training_references(config, corpus):
                 reference = model(training[spec["sha256"]], Box(*spec["box"]))
                 if label == "window" and not reference.has_corner_contrast:
                     raise ValueError("Ninguna esquina tiene contraste interno.")
+                if label == "window" and reference.repeated_texture:
+                    raise ValueError("Todas las celdas repiten la misma textura de esquina.")
             except ValueError as error:
                 raise ValueError(f"Referencia de entrenamiento inválida en {label}. {error}") from error
     for label in ("templates", "glyphs", "terrain", "sprite_background"):

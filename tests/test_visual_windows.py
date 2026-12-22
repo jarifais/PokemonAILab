@@ -52,6 +52,25 @@ def test_solid_bands_are_not_window_corners(axis):
     assert geometry.locate(bands) == []
 
 
+def test_repeated_texture_is_not_a_window_but_identical_corners_can_be():
+    tile = np.eye(8, dtype=np.uint8) * 255
+    texture = frame(np.tile(tile, (18, 20)))
+    dialogue = Box(0, 96, 160, 48)
+    geometry = WindowGeometry(texture, dialogue)
+    assert geometry.has_corner_contrast
+    assert geometry.locate(texture) == []
+    assert geometry.shifted_dialogue(texture, 8, 0) is None
+
+    pixels = np.zeros((144, 160), dtype=np.uint8)
+    for y in (96, 136):
+        for x in (0, 152):
+            pixels[y:y+8, x:x+8] = tile
+    panel = frame(pixels)
+    calibrated = WindowGeometry(panel, dialogue)
+    assert calibrated.locate(panel) == [dialogue]
+    assert calibrated.locate(texture) == []
+
+
 def test_item_list_can_cover_top_right_corner_of_dialogue():
     dialogue = Box(0, 96, 160, 48)
     listing = Box(32, 16, 128, 88)
