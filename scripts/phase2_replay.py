@@ -14,7 +14,7 @@ from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Box
-from record_vision import control_mismatches, control_regions, idle_control
+from record_vision import capture_requested, control_mismatches, control_regions, idle_control
 
 
 def _step_timing(step):
@@ -38,12 +38,13 @@ def _capture_timeline(steps, start_frame, capture_numbers=(), *, context_step=No
     context_schedule = []
     number = start_frame
     for index, step in enumerate(steps):
+        capture = capture_requested(step, index)
         button, hold, wait = _step_timing(step)
         release = number + (hold + 1 if button else 0)
         if bisect_right(capture_numbers, number) != bisect_right(capture_numbers, release):
             raise ValueError(f"Captura fuera de la espera causal del plan en el paso {index}.")
         number = release + wait
-        if step.get("captura") is True:
+        if capture:
             schedule[index] = number
             if context_step is not None:
                 context_schedule.extend(range(release + context_step, number, context_step))
@@ -112,7 +113,12 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
         raise ValueError("El origen de la sesión no coincide con la referencia de arranque.")
     if ("context_step" in session or "mode" in session) and session.get("mode") != EmulatorMode.HUMAN.value:
         raise ValueError("La sesión de arranque debe acreditar el modo humano.")
-    steps = session["steps"]
+    steps = session.get("steps")
+    if not isinstance(steps, list) or not isinstance(reference_steps, (list, tuple)):
+        raise ValueError("El plan de arranque y su referencia deben contener una lista de pasos.")
+    for plan_steps in (steps, reference_steps):
+        for index, step in enumerate(plan_steps):
+            capture_requested(step, index)
     if len(steps) != len(reference_steps) or any(
         recorded != {key: value for key, value in reference.items()
                      if key != "sha256" or "sha256" in recorded}
@@ -452,7 +458,9 @@ class ReplayEvidence:
         capture_numbers = sorted(wanted)
         ordered = iter(capture_numbers)
         next_frame = next(ordered, None)
-        steps = metadata["steps"]
+        steps = metadata.get("steps")
+        if not isinstance(steps, list):
+            raise ValueError("El plan de reproducción debe contener una lista de pasos.")
         extra = metadata.get("control_frames", 0)
         if (not 1 <= len(steps) <= 5000 or type(metadata["planned_frames"]) is not int
                 or type(extra) is not int or not 0 <= extra <= metadata["planned_frames"]

@@ -17,6 +17,15 @@ from pokemonailab.visual_entities import Box
 from lab_visibility import verified_references
 
 
+def capture_requested(step, index):
+    if not isinstance(step, dict):
+        raise ValueError(f"El paso {index} del plan debe ser un objeto JSON.")
+    capture = step.get("captura", False)
+    if type(capture) is not bool:
+        raise ValueError(f"La marca de captura del paso {index} debe ser booleana.")
+    return capture
+
+
 def visible_oam(emulator):
     """Propuestas de cajas de tiles en laboratorio, sin identidades de entidades."""
     data = emulator.read_memory(0xFE00, 160)
@@ -184,13 +193,16 @@ def main():
         parser.error("Introduce un plan con entre 1 y 5 000 pasos.")
     actions = []
     control_frames = 0
-    for row in rows:
+    for index, row in enumerate(rows):
+        try:
+            capture = capture_requested(row, index)
+        except ValueError as exc:
+            parser.error(str(exc))
         button = Button(row["boton"]) if "boton" in row else None
         advance = row.get("espera", 1)
         hold = row.get("pulsacion", 8)
         if type(advance) is not int or type(hold) is not int or not 1 <= advance <= 3600 or not 1 <= hold <= 120:
             parser.error("Paso con duración fuera de los límites.")
-        capture = row.get("captura", False) is True
         control = row.get("control_a", False)
         if type(control) is not bool or (control and (args.checkpoint is None or button is not Button.A or not capture)):
             parser.error("control_a requiere una pulsación A con captura y checkpoint de laboratorio.")

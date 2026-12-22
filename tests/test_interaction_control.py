@@ -62,6 +62,10 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
         phase2_replay.check_boot_captures(session, reference, rom_sha256="0" * 64)
     with pytest.raises(ValueError, match="plan original"):
         phase2_replay.check_boot_captures(session, [dict(reference[0], espera=3), reference[1]], rom_sha256=digest)
+    with pytest.raises(ValueError, match="paso 1.*objeto JSON"):
+        phase2_replay.check_boot_captures(session, [reference[0], None], rom_sha256=digest)
+    with pytest.raises(ValueError, match="captura del paso 1.*booleana"):
+        phase2_replay.check_boot_captures(session, [reference[0], dict(reference[1], captura=1)], rom_sha256=digest)
 
     session_file = session / "session.json"
     original_session = session_file.read_text(encoding="utf-8")
@@ -201,6 +205,23 @@ def test_recording_rejects_duplicate_plan_keys_before_rom_lookup(recorder, tmp_p
         module.main()
     assert error.value.code == 2
     assert "Clave duplicada: 'control_a'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("invalid", "message"), [
+    (None, "paso 1 del plan debe ser un objeto JSON"),
+    ({"captura": 1}, "captura del paso 1 debe ser booleana"),
+])
+def test_recording_rejects_malformed_steps_before_rom_lookup(recorder, monkeypatch, capsys, invalid, message):
+    module, run = recorder
+
+    def forbidden(*args):
+        pytest.fail("Un paso inválido debe rechazarse antes de buscar la ROM.")
+
+    monkeypatch.setattr(module, "locate_red", forbidden)
+    with pytest.raises(SystemExit) as exc:
+        run([{}, invalid])
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err
 
 
 def test_control_regions_use_exact_rgb_and_validate_plan(recorder):
@@ -526,6 +547,14 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
     session_file.write_text("[]", encoding="utf-8")
     with pytest.raises(ValueError, match="plan de reproducción debe ser un objeto"):
         phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
+    for invalid_steps, message in (
+        (None, "lista de pasos"),
+        ([session["steps"][0], None], "paso 1.*objeto JSON"),
+        ([session["steps"][0], dict(session["steps"][1], captura=1)], "captura del paso 1.*booleana"),
+    ):
+        session_file.write_text(json.dumps(dict(session, steps=invalid_steps)), encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            phase2_replay.ReplayEvidence.replay_session(output, checkpoint)
     session_file.write_text(json.dumps(session), encoding="utf-8")
     manifest.write_text("\n".join([json.dumps(rows[0]), "null", *map(json.dumps, rows[2:])]), encoding="utf-8")
     with pytest.raises(ValueError, match="línea 2.*objeto JSON"):
