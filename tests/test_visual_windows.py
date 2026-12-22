@@ -671,6 +671,33 @@ def test_temporal_fade_requires_a_contiguous_sequence():
     assert temporal.observe(second).scene is Scene.MAP
 
 
+@pytest.mark.parametrize("panel, expected", [
+    (Box(80, 0, 80, 112), Scene.MENU),
+    (Box(0, 96, 160, 48), Scene.DIALOGUE),
+    (None, Scene.TRANSITION),
+])
+def test_fade_cannot_resume_after_a_recognized_panel(panel, expected):
+    bright = np.tile(np.linspace(80, 255, 160, dtype=np.uint8), (144, 1))
+    dark = bright - 50
+    template = dark.copy()
+    dialogue = Box(0, 96, 160, 48)
+    window(template, dialogue)
+    reader = TemporalSceneRecognizer(StructuralSceneRecognizer(WindowGeometry(frame(template), dialogue)))
+
+    def observe(number, image):
+        return reader.observe(ScreenFrame(number, 160, 144, frame(image).rgb)).scene
+
+    assert observe(0, bright) is Scene.MAP
+    assert observe(1, dark) is Scene.TRANSITION
+    overlay = dark.copy()
+    if panel is not None:
+        window(overlay, panel)
+    assert observe(2, overlay) is expected
+    assert observe(13, dark) is (Scene.MAP if panel is not None else Scene.TRANSITION)
+    assert observe(14, dark) is Scene.MAP
+    assert observe(15, bright) is Scene.TRANSITION
+
+
 def test_battle_intro_matches_horizontal_motion_without_matching_white_background():
     pixels = np.full((144, 160), 255, dtype=np.uint8)
     pixels[44:49, 16:21] = 0

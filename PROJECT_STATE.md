@@ -2712,3 +2712,14 @@ Pasaron `pip check` y 416 pruebas con un aviso de SDL2. La utilidad privada supe
 El informe de desarrollo `phase2-a7r219ll` de `--coverage-only` mantiene 182 de 500 imágenes y cinco escenas. Hay 42 fotogramas sin ubicación, incluidas las transiciones. De las 14 entidades, elemento interactivo necesita 80 revisiones y 20 positivos en al menos dos secuencias. Faltan la ventana de entrenamiento y glifos en los 14 campos OCR. Se conservaron los umbrales originales.
 
 La fase 2 sigue abierta. Recuperar la lectura de la ROM y ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para comprobar dos transiciones y cuatro combates. Grabar una ventana independiente y repetir los controles privados. Pendientes el corpus definitivo nuevo, la configuración, la congelación y la validación con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Fin del fundido al reconocer un panel
+
+La regresión sintética `test_fade_cannot_resume_after_a_recognized_panel` reprodujo dos falsas transiciones al volver al mapa tras cerrar un menú o un diálogo. El lector temporal descarta el fundido anterior al reconocer esos paneles o un combate. Sin panel intermedio, la transición se conserva a los 12 fotogramas y termina a los 13. Los tres casos detectan un fundido nuevo.
+
+Pasaron `pip check` y 419 pruebas con un aviso de SDL2. La utilidad privada superó `--test --synthetic` y rechazó doce alteraciones. La opción `--run` devolvió `PermissionError` al acceder a la ROM. La revisión automática rechazó el reintento porque falló la solicitud de aprobación. Falta contrastar la corrección con secuencias reales.
+
+El informe de desarrollo `phase2-bnog7wu2` de `--coverage-only` mantiene 182 de 500 imágenes y cinco escenas. Hay 42 fotogramas sin ubicación, incluidas las transiciones. De las 14 entidades, elemento interactivo necesita 80 revisiones y 20 positivos en al menos dos secuencias. Faltan la ventana de entrenamiento y glifos en los 14 campos OCR. Se conservaron los umbrales originales.
+
+La fase 2 sigue abierta. Recuperar la lectura de la ROM y ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para comprobar dos transiciones y cuatro combates. Grabar una ventana independiente y repetir los controles privados. Pendientes el corpus definitivo nuevo, la configuración, la congelación y la validación con `--frozen`.

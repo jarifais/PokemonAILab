@@ -412,9 +412,11 @@ class TemporalSceneRecognizer:
                 self._last_wipe = frame.frame_number
             if result.scene in (Scene.MAP, Scene.UNKNOWN):
                 return Observation(Scene.TRANSITION, 0.75, frame.frame_number, result.frame_sha256)
+        # Un panel reconocido interrumpe el fundido aunque se cierre antes de 12 fotogramas.
+        if result.scene in (Scene.MENU, Scene.DIALOGUE, Scene.BATTLE):
+            self._last_flash = None
         if result.scene is Scene.BATTLE:
             self._last_battle = frame.frame_number
-            self._last_flash = None
             return result
         white_field = (after[:88] > 224).mean()
         if result.scene in (Scene.DIALOGUE, Scene.UNKNOWN) and 0.75 < white_field < 0.995:
@@ -424,6 +426,7 @@ class TemporalSceneRecognizer:
                 and result.scene is Scene.DIALOGUE
             )
             if recent_hud or after_wipe:
+                self._last_flash = None
                 return Observation(Scene.BATTLE, 0.77, frame.frame_number, result.frame_sha256)
         if result.scene not in (Scene.MAP, Scene.UNKNOWN):
             return result
