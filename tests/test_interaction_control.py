@@ -573,12 +573,18 @@ def test_replay_finds_transient_changes_and_rejects_incomplete_context(recorder,
             manifest.write_text("".join(json.dumps(row) + "\n" for row in subset), encoding="utf-8")
             with pytest.raises(ValueError, match=error):
                 replay()
-    manifest.write_bytes(records)
-    path = output / rows[0]["archivo"]
-    original = path.read_bytes()
-    path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
-    with pytest.raises(ValueError, match="contexto"):
-        replay()
+        wrong_name = [dict(rows[0], archivo=rows[1]["archivo"]), *rows[1:]]
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in wrong_name), encoding="utf-8")
+        with pytest.raises(ValueError, match="contexto"):
+            replay()
+        manifest.write_bytes(records)
+        path = output / rows[0]["archivo"]
+        original = path.read_bytes()
+        for damaged in (bytes([original[0] ^ 1]) + original[1:], original[:-1]):
+            path.write_bytes(damaged)
+            with pytest.raises(ValueError, match="contexto"):
+                replay()
+        path.write_bytes(original)
 
 
 def test_region_changes_count_pixels_and_reject_invalid_bounds(monkeypatch):

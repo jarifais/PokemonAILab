@@ -221,11 +221,9 @@ def replay_idle(emulator, hold, wait, interval, source, context, regions=(), *, 
     def compare(frame):
         number = frame.frame_number
         path = source / f"{number}.rgb"
-        if number not in context or path.is_symlink() or not path.is_file():
+        if number not in context:
             raise ValueError("Falta una imagen de contexto del control A.")
-        rgb = path.read_bytes()
-        if len(rgb) != len(frame.rgb) or hashlib.sha256(rgb).hexdigest() != context[number]:
-            raise ValueError("Imagen de contexto del control A alterada.")
+        rgb = _read_rgb(path, context[number], "la muestra de contexto del control A")
         upper, lower = changed_regions(frame, rgb)
         if regions:
             result["pixeles_distintos"]["contexto"].append({
@@ -463,6 +461,10 @@ class ReplayEvidence:
             stride = interval or wait
             if samples != [*range(release + stride, final, stride), final]:
                 raise ValueError("El contexto del control A no respeta el intervalo.")
+            for number in samples[:-1]:
+                if number not in context:
+                    raise ValueError("Falta una imagen de contexto del control A.")
+                _read_rgb(source / f"{number}.rgb", context[number], "la muestra de contexto del control A")
             control_intervals[final] = interval
         summary = {"controles": len(controls), "difieren_durante": 0, "difieren_despues": 0,
                    "contexto": []}
