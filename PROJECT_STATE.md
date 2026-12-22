@@ -2657,3 +2657,14 @@ Pasaron las 34 pruebas de visibilidad, las 403 de la suite con un aviso de SDL2 
 El informe de desarrollo `phase2-h_5qu9tp` de `--coverage-only` mantiene 182 de 500 imágenes y cinco escenas. Hay 42 fotogramas sin ubicación, incluidas las transiciones. De las 14 entidades, elemento interactivo requiere 80 revisiones y 20 positivos en al menos dos secuencias. Faltan la ventana de entrenamiento y glifos en los 14 campos OCR. Se mantienen los umbrales originales.
 
 La fase 2 sigue abierta. Recuperar la lectura de la ROM y ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para comprobar dos transiciones y cuatro combates. Grabar una ventana independiente y repetir los controles privados. Pendientes el corpus definitivo nuevo, la configuración, la congelación y la validación con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Contraste dentro de las esquinas de una ventana
+
+Antes del cambio, usar como referencia una pantalla sintética de 160 × 144 con las primeras 72 filas negras y las restantes blancas producía 15.390 ventanas en esa misma imagen. Cada esquina era uniforme. El lector y el validador requieren ahora que al menos una esquina contenga tinta y fondo. La protección se aplica también a los diálogos desplazados y paneles de órdenes parciales. La regresión `test_solid_bands_are_not_window_corners` obtuvo cero ventanas con franjas horizontales y verticales. El recuento rechaza la referencia de franjas antes de iniciar la emulación.
+
+Pasaron `pip check` y las 406 pruebas con un aviso de SDL2. La utilidad privada superó `--test --synthetic` y rechazó doce alteraciones. La opción `--run` devolvió `PermissionError` al acceder a la ROM. La revisión automática rechazó el reintento porque falló la solicitud de aprobación.
+
+El informe de desarrollo `phase2-emyeo3l9` de `--coverage-only` mantiene 182 de 500 imágenes y cinco escenas. Las 17 imágenes de entrenamiento son mapas. Falta una referencia independiente de ventana. Hay 42 fotogramas sin ubicación, incluidas las transiciones. De las 14 entidades, elemento interactivo requiere 80 revisiones y 20 positivos en al menos dos secuencias. Faltan glifos en los 14 campos OCR. Se mantienen los umbrales originales.
+
+La fase 2 sigue abierta. Recuperar la lectura de la ROM y ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para comprobar dos transiciones y cuatro combates. Grabar una ventana independiente y repetir los controles privados. Pendientes el corpus definitivo nuevo, la configuración, la congelación y la validación con `--frozen`.

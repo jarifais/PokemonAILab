@@ -32,13 +32,13 @@ class WindowGeometry:
 
     @property
     def has_corner_contrast(self) -> bool:
-        """Las cuatro máscaras juntas deben distinguir tinta y fondo."""
-        return bool(self._corners.any() and not self._corners.all())
+        """Al menos una esquina debe contener tanto tinta como fondo."""
+        return bool(np.any(self._corners != self._corners[:, :1, :1]))
 
     def partial_commands(self, frame: ScreenFrame) -> bool:
         """Comprueba el divisor del panel de órdenes cuando falta una esquina interior."""
         edge = self._left_edge
-        if (frame.width, frame.height) != (160, 144) or edge is None:
+        if (frame.width, frame.height) != (160, 144) or edge is None or not self.has_corner_contrast:
             return False
         if not edge.any(axis=1).all() or edge.all(axis=1).any():
             return False
@@ -58,7 +58,7 @@ class WindowGeometry:
 
     def shifted_dialogue(self, frame: ScreenFrame, dx: int, dy: int) -> Box | None:
         """Comprueba el marco visible en la posición indicada por las dos barras."""
-        if (frame.width, frame.height) != (160, 144) or self._top_edge is None:
+        if (frame.width, frame.height) != (160, 144) or self._top_edge is None or not self.has_corner_contrast:
             return None
         if not 1 <= abs(dx) + abs(dy) <= 8 or (dx and dy):
             return None

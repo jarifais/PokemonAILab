@@ -33,9 +33,23 @@ def test_uniform_corners_do_not_turn_a_blank_screen_into_windows(background):
     pixels[112:120, 32:80] = 255 - background
     geometry = WindowGeometry(frame(pixels), dialogue)
     assert geometry.locate(blank) == []
+    assert geometry.shifted_dialogue(blank, 1, 0) is None
     window(pixels, dialogue)
     calibrated = WindowGeometry(frame(pixels), dialogue)
     assert calibrated.locate(frame(pixels)) == [dialogue]
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_solid_bands_are_not_window_corners(axis):
+    pixels = np.zeros((144, 160), dtype=np.uint8)
+    if axis == 0:
+        pixels[72:] = 255
+    else:
+        pixels[:, 80:] = 255
+    bands = frame(pixels)
+    geometry = WindowGeometry(bands, Box(0, 0, 160, 144))
+    assert not geometry.has_corner_contrast
+    assert geometry.locate(bands) == []
 
 
 def test_item_list_can_cover_top_right_corner_of_dialogue():
