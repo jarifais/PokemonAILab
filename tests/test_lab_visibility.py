@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -8,6 +9,48 @@ import pytest
 @pytest.fixture
 def scripts(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_lab_proposals_preserve_capture_origin(scripts, tmp_path, legacy):
+    from pokemonailab.emulators import ScreenFrame
+    from propose_lab_annotations import REFERENCE_VERSION, load_session
+
+    frame = ScreenFrame(7, 160, 144, bytes(160 * 144 * 3))
+    (tmp_path / "7.rgb").write_bytes(frame.rgb)
+    metadata = dict(mode="laboratorio", checkpoint_sha256="a" * 64)
+    if not legacy:
+        metadata["context_step"] = None
+    (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
+    row = dict(fotograma=7, archivo="7.rgb", sha256=frame.sha256, context_only=False,
+               sesion=tmp_path.name, checkpoint_sha256=metadata["checkpoint_sha256"],
+               visibilidad_laboratorio=dict(version=REFERENCE_VERSION, reconstruccion_rgb=True))
+    manifest = tmp_path / "captures.jsonl"
+
+    def write(*entries):
+        manifest.write_text("\n".join(map(json.dumps, entries)), encoding="utf-8")
+
+    write(row)
+    assert load_session(tmp_path)[7] == row
+    write(row | {"checkpoint_sha256": "b" * 64})
+    with pytest.raises(ValueError, match="Checkpoint.*línea 1"):
+        load_session(tmp_path)
+    write(row, row | {"context_only": True})
+    with pytest.raises(ValueError, match="duplicado.*línea 2"):
+        load_session(tmp_path)
+    manifest.write_text('{"checkpoint_sha256":"otro",' + json.dumps(row)[1:], encoding="utf-8")
+    with pytest.raises(ValueError, match="Clave duplicada"):
+        load_session(tmp_path)
+    if not legacy:
+        write(row | {"sesion": "otra"})
+        with pytest.raises(ValueError, match="Sesión.*línea 1"):
+            load_session(tmp_path)
+    write({k: v for k, v in row.items() if k != "checkpoint_sha256"})
+    if legacy:
+        assert load_session(tmp_path)[7] == row
+    else:
+        with pytest.raises(ValueError, match="Checkpoint.*línea 1"):
+            load_session(tmp_path)
 
 
 def test_reconstruction_excludes_hidden_sprites_and_checks_rendered_pixels(scripts):

@@ -6,19 +6,32 @@ from pathlib import Path
 
 from pokemonailab.emulators import ScreenFrame
 from pokemonailab.storage import LocalStorage
+from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Entity
 from lab_visibility import REFERENCE_VERSION
 
 
 def load_session(directory):
     directory = LocalStorage(directory).root
-    metadata = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+    metadata = json.loads((directory / "session.json").read_text(encoding="utf-8"),
+                          object_pairs_hook=unique_json_keys)
     if metadata["mode"] != "laboratorio" or not metadata["checkpoint_sha256"]:
         raise ValueError("La sesión de referencia debe proceder del laboratorio.")
     rows = {}
+    seen = set()
+    has_schedule = "context_step" in metadata
     with (directory / "captures.jsonl").open(encoding="utf-8") as file:
-        for line in file:
-            row = json.loads(line)
+        for number, line in enumerate(file, 1):
+            row = json.loads(line, object_pairs_hook=unique_json_keys)
+            frame_number = row["fotograma"]
+            if frame_number in seen:
+                raise ValueError(f"Fotograma duplicado en la línea {number}.")
+            seen.add(frame_number)
+            if has_schedule and row.get("sesion") != directory.name:
+                raise ValueError(f"Sesión de captura incorrecta en la línea {number}.")
+            if ((has_schedule or "checkpoint_sha256" in row)
+                    and row.get("checkpoint_sha256") != metadata["checkpoint_sha256"]):
+                raise ValueError(f"Checkpoint de captura incorrecto en la línea {number}.")
             evidence = row.get("visibilidad_laboratorio", {})
             if row["context_only"] or not evidence.get("reconstruccion_rgb"):
                 continue
@@ -30,8 +43,8 @@ def load_session(directory):
             frame = ScreenFrame(row["fotograma"], 160, 144, path.read_bytes())
             if frame.sha256 != row["sha256"]:
                 raise ValueError("La huella de la captura no coincide.")
-            row["checkpoint_sha256"] = metadata["checkpoint_sha256"]
-            rows[row["fotograma"]] = row
+            row.setdefault("checkpoint_sha256", metadata["checkpoint_sha256"])
+            rows[frame_number] = row
     return rows
 
 
