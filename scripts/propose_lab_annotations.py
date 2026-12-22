@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import re
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +11,7 @@ from pokemonailab.emulators import ScreenFrame
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Entity
-from lab_visibility import REFERENCE_VERSION, npc_groups
+from lab_visibility import REFERENCE_VERSION, npc_groups, tile_mask
 from phase2_replay import capture_schedule
 from record_vision import npc_interaction_group
 
@@ -136,12 +135,6 @@ def pattern_from(row, box, anchors=None):
         return {(dx, dy): cells[x + dx, y + dy] for dx, dy in anchors}
     except KeyError as error:
         raise ValueError("La referencia contiene celdas sin visibilidad comprobada.") from error
-
-
-def tile_mask(value):
-    if isinstance(value, str) and re.fullmatch(r"(?:00|01){64}", value):
-        return bytes.fromhex(value)
-    return None
 
 
 def visible_npc(box, sprites, oam, group=None):

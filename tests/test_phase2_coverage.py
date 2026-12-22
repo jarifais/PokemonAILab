@@ -1040,7 +1040,7 @@ def test_npc_reference_rejects_changes_outside_the_sprite(audit):
     for y, x, width in ((44, 64, 8), (112, 8, 8)):
         offset = (y * 160 + x) * 3
         changed[offset:offset + 3 * width] = b"\xff" * (3 * width)
-    tiles = [{"slot": i, "box": [x, y, 8, 8]}
+    tiles = [{"slot": i, "box": [x, y, 8, 8], "opaque_mask": "01" * 64}
              for i, (x, y) in enumerate(((64, 44), (72, 44), (64, 52), (72, 52)), 4)]
     assert npc_interaction_box(before, tiles, ScreenFrame(2, 160, 144, bytes(changed)), tiles) == (
         64, 44, 16, 16,

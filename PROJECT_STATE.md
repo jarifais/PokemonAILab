@@ -2613,3 +2613,14 @@ Pasaron las 27 pruebas de visibilidad y la suite de 396 pruebas con un aviso de 
 El recuento privado `phase2-_bllqvg1` mantiene 182 de 500 imágenes y las cinco escenas, con las transiciones sin ubicación. Entre las 14 entidades siguen pendientes 80 revisiones de elementos interactivos y 20 positivos en al menos dos secuencias. Faltan la referencia de ventana y glifos en los 14 campos OCR. Se conservaron los umbrales originales.
 
 La fase 2 sigue abierta. Al recuperar el acceso de lectura, ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para cotejar las dos transiciones y los cuatro combates. Grabar una ventana independiente para entrenamiento y repetir los controles privados pendientes. Faltan el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Cambios en el fondo transparente de un personaje
+
+La regresión `test_npc_session_rechecks_interaction_against_previous_non_context_frame` reprodujo un falso positivo con ocho píxeles cambiados dentro de la caja del personaje. Uno era transparente en ambas capturas. El grabador y el cargador de laboratorio comprueban ahora que cada cambio sobre el diálogo corresponde a un píxel opaco del mismo grupo OAM en al menos una captura. La prueba admite que el personaje cubra o descubra el fondo al girarse. Las propuestas antiguas sin máscaras completas en ambos fotogramas ya no se aceptan.
+
+Pasaron 396 pruebas con un aviso de SDL2 y `pip check`. La utilidad privada superó `--test --synthetic` y rechazó doce alteraciones. La ejecución real con `--run` devolvió `PermissionError` al acceder a la ROM. La revisión automática rechazó el reintento al fallar la solicitud de aprobación.
+
+El recuento de desarrollo `phase2-d54oi2iy` mantiene 182 de 500 imágenes y las cinco escenas. Faltan 42 ubicaciones de fotograma, incluidas ambas transiciones. De las 14 entidades, elemento interactivo sigue pendiente de 80 revisiones y de 20 positivos en al menos dos secuencias. Faltan la ventana de entrenamiento y glifos en los 14 campos OCR. Los umbrales originales siguen vigentes.
+
+La fase 2 permanece abierta. Recuperar la lectura de la ROM y ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para comprobar dos transiciones y cuatro combates. Grabar una ventana independiente y repetir los controles privados. Pendientes el corpus definitivo nuevo, su configuración, la congelación y la validación con `--frozen`.

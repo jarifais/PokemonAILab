@@ -1,6 +1,7 @@
 """Reconstrucción DMG conservadora para verificar referencias de laboratorio."""
 
 import hashlib
+import re
 
 import numpy as np
 
@@ -71,6 +72,12 @@ def verify_layers(rgb, vram, oam, registers):
     if not np.all(np.frombuffer(rgb, dtype=np.uint8).reshape(144, 160, 3) == composed[..., None]):
         return None
     return owner, composed, addresses, bx % 8, by % 8, window
+
+
+def tile_mask(value):
+    if isinstance(value, str) and re.fullmatch(r"(?:00|01){64}", value):
+        return bytes.fromhex(value)
+    return None
 
 
 def npc_groups(tiles):

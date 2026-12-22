@@ -226,7 +226,7 @@ def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scr
 
     metadata = dict(mode="laboratorio", checkpoint_sha256="a" * 64, context_step=1)
     (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
-    tiles = [{"slot": i, "box": [x, y, 8, 8]}
+    tiles = [{"slot": i, "box": [x, y, 8, 8], "opaque_mask": "01" * 64}
              for i, (x, y) in enumerate(((8, 16), (16, 16), (8, 24), (16, 24)), 4)]
     pixels = np.zeros((144, 160, 3), dtype=np.uint8)
 
@@ -252,7 +252,7 @@ def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scr
 
     last = after | {"propuesta_npc": interaction}
     # Un segundo grupo aparece en la misma caja al abrirse el diálogo.
-    original = [tile | {"opaque_mask": "01" * 64} for tile in tiles]
+    original = tiles
     new = [tile | {"slot": tile["slot"] + 4} for tile in original]
     for group, count in ((new, 0), (original, 1)):
         sprites = [tile | {"mascara_visible": "01" * 64} for tile in group]
@@ -265,6 +265,16 @@ def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scr
 
     expected = {6: last | {"propuesta_npc": interaction | {"grupo_oam": 4}}}
     assert read(before, context, last) == expected
+    # Un píxel que aparece o desaparece puede ser del personaje. El fondo común no.
+    hole = [tiles[0] | {"opaque_mask": "00" + "01" * 63}, *tiles[1:]]
+    prior = before | {"referencia_oam": hole}
+    later = last | {"referencia_oam": hole}
+    assert read(prior, context, last) == expected
+    assert read(before, context, later)[6]["propuesta_npc"]["grupo_oam"] == 4
+    with pytest.raises(ValueError, match="NPC.*línea 3"):
+        read(prior, context, later)
+    with pytest.raises(ValueError, match="NPC.*línea 3"):
+        read(before | {"referencia_oam": [tiles[0] | {"opaque_mask": None}, *tiles[1:]]}, context, last)
     with pytest.raises(ValueError, match="NPC.*línea 1"):
         read(last)
     for change in ({"antes_sha256": context["sha256"]}, {"box": [16, 16, 16, 16]}):

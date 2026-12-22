@@ -14,7 +14,7 @@ from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Box
-from lab_visibility import npc_groups, verified_references
+from lab_visibility import npc_groups, tile_mask, verified_references
 
 
 def capture_step_fields(step, index):
@@ -68,7 +68,22 @@ def npc_interaction_group(before, before_tiles, after, after_tiles):
     candidates = [(start, (x, y, 16, 16)) for start, x, y in npc_groups(before_tiles) & npc_groups(after_tiles)
                   if y + 16 <= 96 and x <= xs.min() <= xs.max() < x + 16
                   and y <= ys.min() <= ys.max() < y + 16]
-    return candidates[0] if len(candidates) == 1 else None
+    if len(candidates) != 1:
+        return None
+    start, (x, y, _, _) = candidates[0]
+    # Al girarse, el personaje puede cubrir o descubrir píxeles del fondo.
+    opaque = np.zeros((16, 16), dtype=np.uint8)
+    for tiles in (before_tiles, after_tiles):
+        pieces = [tile for tile in tiles if start <= tile["slot"] < start + 4]
+        if len(pieces) != 4:
+            return None
+        for tile in pieces:
+            mask = tile_mask(tile.get("opaque_mask"))
+            if mask is None:
+                return None
+            dx, dy = tile["box"][0] - x, tile["box"][1] - y
+            opaque[dy:dy+8, dx:dx+8] |= np.frombuffer(mask, dtype=np.uint8).reshape(8, 8)
+    return candidates[0] if opaque[ys - y, xs - x].all() else None
 
 
 def npc_interaction_box(before, before_tiles, after, after_tiles):
