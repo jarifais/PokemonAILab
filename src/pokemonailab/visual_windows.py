@@ -375,7 +375,7 @@ class TemporalSceneRecognizer:
 
     def reset(self):
         self._previous: ScreenFrame | None = None
-        self._previous_menu = False
+        self._previous_panel = False
         self._mask_direction = 0
         self._mask_steps = 0
         self._last_mask_motion: int | None = None
@@ -387,8 +387,8 @@ class TemporalSceneRecognizer:
         previous = self._previous
         self._previous = frame
         result = self.recognizer.observe(frame)
-        was_menu = self._previous_menu
-        self._previous_menu = result.scene is Scene.MENU
+        had_panel = self._previous_panel
+        self._previous_panel = result.scene in (Scene.MENU, Scene.DIALOGUE)
         if (
             previous is None or not 1 <= frame.frame_number - previous.frame_number <= self.max_gap
             or (frame.width, frame.height) != (previous.width, previous.height)
@@ -443,8 +443,8 @@ class TemporalSceneRecognizer:
             return result
         # Un fundido conserva las posiciones y cambia el brillo en la misma dirección.
         if _is_fade(delta):
-            # El cambio debe ser coherente también en el terreno que el menú dejaba visible.
-            if was_menu and result.scene is Scene.MAP:
+            # El cambio debe ser coherente también en el terreno que el panel dejaba visible.
+            if had_panel and result.scene is Scene.MAP:
                 exposed = np.ones_like(delta, dtype=bool)
                 for panel in self.recognizer.windows.locate(previous):
                     panel.crop(exposed).fill(False)

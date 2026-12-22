@@ -2745,3 +2745,14 @@ Pasaron los siete casos, incluidos 4.927 frente a 4.928 cambios sobre 14.080 pí
 El informe de desarrollo `phase2-vmxsa5cy` de `--coverage-only` mantiene 182 de 500 imágenes y cinco escenas. Hay 42 fotogramas sin ubicación, incluidas las transiciones. De las 14 entidades, elemento interactivo necesita 80 revisiones y 20 positivos en al menos dos secuencias. Faltan la ventana de entrenamiento y glifos en los 14 campos OCR. Se conservaron los umbrales de aceptación.
 
 La fase 2 sigue abierta. Recuperar la lectura de la ROM y ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para comprobar dos transiciones y cuatro combates. Grabar una ventana independiente y repetir los controles privados. Pendientes el corpus definitivo nuevo, la configuración, la congelación y la validación con `--frozen`.
+
+
+### 22 de diciembre de 2026 · Cambios locales al cerrar un diálogo
+
+La regresión sintética `test_dialogue_closure_requires_fade_evidence_outside_panel` reprodujo tres falsas transiciones al regresar al mapa. El lector aplica ahora la misma comprobación de fundido al terreno visible durante un diálogo que durante un menú. De los 15.360 píxeles expuestos deben cambiar al menos 5.376. Si cambian 6.000, se admiten hasta 480 en sentido contrario. Los seis casos de diálogo y los siete de menú comprueban también la captura siguiente.
+
+Pasaron `pip check` y 432 pruebas con un aviso de SDL2. La utilidad privada superó `--test --synthetic` y rechazó doce alteraciones. La opción `--run` devolvió `PermissionError` al acceder a la ROM. La revisión automática rechazó el reintento porque falló la solicitud de aprobación. Falta contrastar la corrección con secuencias reales.
+
+El informe de desarrollo `phase2-8_7b1h9q` de `--coverage-only` mantiene 182 de 500 imágenes y cinco escenas. Hay 42 fotogramas sin ubicación, incluidas las transiciones. De las 14 entidades, elemento interactivo necesita 80 revisiones y 20 positivos en al menos dos secuencias. Faltan la ventana de entrenamiento y glifos en los 14 campos OCR. Se conservaron los umbrales de aceptación.
+
+La fase 2 sigue abierta. Recuperar la lectura de la ROM y ejecutar `vision/transition-replay-_bdthjgx/replay.py --run` para comprobar dos transiciones y cuatro combates. Grabar una ventana independiente y repetir los controles privados. Pendientes el corpus definitivo nuevo, la configuración, la congelación y la validación con `--frozen`.

@@ -708,15 +708,31 @@ def test_fade_cannot_resume_after_a_recognized_panel(panel, expected):
     (14080, 0, Scene.TRANSITION),
 ])
 def test_large_menu_closure_requires_fade_evidence_outside_panel(changed, brighter, expected):
-    terrain = np.tile(np.linspace(80, 200, 160, dtype=np.uint8), (144, 1))
-    menu = terrain.copy()
-    panel = Box(80, 0, 80, 112)
-    menu[:112, 80:] = 255
-    window(menu, panel)
-    structural = StructuralSceneRecognizer(WindowGeometry(frame(menu), panel))
-    reader = TemporalSceneRecognizer(structural)
-    assert reader.observe(frame(menu)).scene is Scene.MENU
     # Quedan 14.080 píxeles expuestos. El 35 % son 4.928.
+    check_panel_closure(Box(80, 0, 80, 112), Scene.MENU, changed, brighter, expected)
+
+
+@pytest.mark.parametrize("changed, brighter, expected", [
+    (512, 0, Scene.MAP),
+    (5375, 0, Scene.MAP),
+    (5376, 0, Scene.TRANSITION),
+    (6000, 481, Scene.MAP),
+    (6000, 480, Scene.TRANSITION),
+    (15360, 0, Scene.TRANSITION),
+])
+def test_dialogue_closure_requires_fade_evidence_outside_panel(changed, brighter, expected):
+    # El diálogo deja visibles 15.360 píxeles. El 35 % son 5.376.
+    check_panel_closure(Box(0, 96, 160, 48), Scene.DIALOGUE, changed, brighter, expected)
+
+
+def check_panel_closure(panel, scene, changed, brighter, expected):
+    terrain = np.tile(np.linspace(80, 200, 160, dtype=np.uint8), (144, 1))
+    overlay = terrain.copy()
+    panel.crop(overlay).fill(255)
+    window(overlay, panel)
+    structural = StructuralSceneRecognizer(WindowGeometry(frame(overlay), panel))
+    reader = TemporalSceneRecognizer(structural)
+    assert reader.observe(frame(overlay)).scene is scene
     exposed = np.ones_like(terrain, dtype=bool)
     panel.crop(exposed).fill(False)
     indices = np.flatnonzero(exposed)
