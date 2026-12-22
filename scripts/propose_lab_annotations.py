@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,7 @@ from pokemonailab.emulators import ScreenFrame
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Entity
-from lab_visibility import REFERENCE_VERSION
+from lab_visibility import REFERENCE_VERSION, npc_groups
 
 
 def check_visible_cells(frame, cells):
@@ -91,6 +92,20 @@ def pattern_from(row, box, anchors=None):
         raise ValueError("La referencia contiene celdas sin visibilidad comprobada.") from error
 
 
+def visible_npc(box, sprites):
+    """Exige al menos un píxel visible en cada una de las cuatro piezas del NPC."""
+    x, y, width, height = box
+    if (width, height) != (16, 16) or not (0 <= x <= 144 and 0 <= y <= 80):
+        return False
+    visible = []
+    for tile in sprites:
+        mask = tile.get("mascara_visible")
+        if (isinstance(mask, str) and re.fullmatch(r"(?:00|01){64}", mask)
+                and "01" in mask):
+            visible.append(tile)
+    return any((left, top) == (x, y) for _, left, top in npc_groups(visible))
+
+
 def proposals(row, patterns):
     evidence = row["visibilidad_laboratorio"]
     cells = {(x, y): digest for x, y, digest in evidence["celdas"]}
@@ -105,8 +120,7 @@ def proposals(row, patterns):
                 result.setdefault((entity, x, y, width, height), set()).add(source)
     if interaction := row.get("propuesta_npc"):
         x, y, width, height = interaction["box"]
-        tiles = {(tile["box"][0], tile["box"][1]) for tile in evidence["sprites"] if tile["slot"] >= 4}
-        if {(x, y), (x + 8, y), (x, y + 8), (x + 8, y + 8)} <= tiles:
+        if visible_npc(interaction["box"], evidence["sprites"]):
             result.setdefault((Entity.NPC, x, y, width, height), set()).add(interaction["antes_sha256"])
     return [{"entity": entity, "box": [x, y, width, height], "referencias": sorted(sources)}
             for (entity, x, y, width, height), sources in sorted(result.items())]

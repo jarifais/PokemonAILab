@@ -168,6 +168,31 @@ def test_reconstruction_excludes_hidden_sprites_and_checks_rendered_pixels(scrip
     assert verify_layers(rgb.tobytes(), vram, oam, registers) is None
 
 
+@pytest.mark.parametrize("change", [
+    {"mascara_visible": "00" * 64},
+    {"mascara_visible": None},
+    {"mascara_visible": "01" * 63},
+    {"mascara_visible": "01" * 63 + "02"},
+    {"slot": 8},
+    {"box": [16, 24, 8, 7]},
+])
+def test_npc_proposal_requires_four_visible_tiles_in_one_group(scripts, change):
+    from propose_lab_annotations import proposals
+    from pokemonailab.visual_entities import Entity
+
+    sprites = [
+        {"slot": 4 + i, "box": [x, y, 8, 8], "mascara_visible": "00" * 63 + "01"}
+        for i, (x, y) in enumerate([(16, 16), (8, 16), (8, 24), (16, 24)])
+    ]
+    row = {"visibilidad_laboratorio": {"celdas": [], "sprites": sprites},
+           "propuesta_npc": {"box": [8, 16, 16, 16], "antes_sha256": "anterior"}}
+    assert proposals(row, []) == [
+        {"entity": Entity.NPC, "box": [8, 16, 16, 16], "referencias": ["anterior"]},
+    ]
+    sprites[-1].update(change)
+    assert proposals(row, []) == []
+
+
 def test_tile_proposal_requires_every_visible_cell(scripts):
     from propose_lab_annotations import pattern_from, proposals
     from pokemonailab.visual_entities import Entity

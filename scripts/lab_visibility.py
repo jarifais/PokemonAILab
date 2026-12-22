@@ -73,6 +73,22 @@ def verify_layers(rgb, vram, oam, registers):
     return owner, composed, addresses, bx % 8, by % 8, window
 
 
+def npc_groups(tiles):
+    boxes = set()
+    indexed = {tile["slot"]: tile["box"] for tile in tiles}
+    for start in range(4, 40, 4):
+        cluster = [indexed.get(slot) for slot in range(start, start + 4)]
+        if not all(cluster) or any(row[2:] != [8, 8] for row in cluster):
+            continue
+        x = min(row[0] for row in cluster)
+        y = min(row[1] for row in cluster)
+        if {(row[0], row[1]) for row in cluster} == {
+            (x, y), (x + 8, y), (x, y + 8), (x + 8, y + 8),
+        }:
+            boxes.add((start, x, y))
+    return boxes
+
+
 def verified_references(emulator, frame, oam_tiles):
     """Registra propuestas con evidencia de visibilidad y conserva las abstenciones."""
     # Dos instantes distintos pueden presentar exactamente los mismos píxeles.

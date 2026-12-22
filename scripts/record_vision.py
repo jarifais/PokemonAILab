@@ -14,7 +14,7 @@ from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Box
-from lab_visibility import verified_references
+from lab_visibility import npc_groups, verified_references
 
 
 def capture_step_fields(step, index):
@@ -65,22 +65,7 @@ def npc_interaction_box(before, before_tiles, after, after_tiles):
     if len(xs) < 8 or not changed[96:].any():
         return None
 
-    def groups(tiles):
-        boxes = set()
-        indexed = {tile["slot"]: tile["box"] for tile in tiles}
-        for start in range(4, 40, 4):
-            cluster = [indexed.get(slot) for slot in range(start, start + 4)]
-            if not all(cluster) or any(row[2:] != [8, 8] for row in cluster):
-                continue
-            x = min(row[0] for row in cluster)
-            y = min(row[1] for row in cluster)
-            if {(row[0], row[1]) for row in cluster} == {
-                (x, y), (x + 8, y), (x, y + 8), (x + 8, y + 8),
-            }:
-                boxes.add((start, x, y))
-        return boxes
-
-    candidates = [(x, y, 16, 16) for _, x, y in groups(before_tiles) & groups(after_tiles)
+    candidates = [(x, y, 16, 16) for _, x, y in npc_groups(before_tiles) & npc_groups(after_tiles)
                   if y + 16 <= 96 and x <= xs.min() <= xs.max() < x + 16
                   and y <= ys.min() <= ys.max() < y + 16]
     return candidates[0] if len(candidates) == 1 else None
