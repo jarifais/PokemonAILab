@@ -602,7 +602,7 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
     for script in (module, phase2_replay):
         monkeypatch.setattr(script, "locate_red", lambda *_: imported)
     action = {"boton": "a", "captura": True, "control_a": True, "espera": 7}
-    run([action, {"espera": 2}, dict(action, espera=9)], "--checkpoint", str(checkpoint))
+    run([action, {"espera": 2, "captura": True}, dict(action, espera=9)], "--checkpoint", str(checkpoint))
     output = Path(capsys.readouterr().out.strip())
     manifest = output / "captures.jsonl"
     records = manifest.read_bytes()
@@ -618,7 +618,7 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
                                      for n in (166, 186)]}
     for field, value in (("requiere_revision", False), ("antes", {}), ("sin_boton_durante", None)):
         rows = list(map(json.loads, records.splitlines()))
-        rows[1]["control_a"][field] = value
+        rows[-1]["control_a"][field] = value
         manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
         with pytest.raises(ValueError, match="control A"):
             replay()
@@ -630,7 +630,7 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
         preflight.setattr(phase2_replay, "locate_red", forbidden)
         for field in ("difiere_durante", "difiere_despues"):
             rows = list(map(json.loads, records.splitlines()))
-            control = rows[1]["control_a"]
+            control = rows[-1]["control_a"]
             control[field] = not control[field]
             manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
             with pytest.raises(ValueError, match="capturas archivadas"):
@@ -659,10 +659,22 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
             replay()
         manifest.write_bytes(records)
         rows = list(map(json.loads, records.splitlines()))
-        rows[1]["control_a"]["sin_boton_durante"]["fotograma"] += 1
+        rows[-1]["control_a"]["sin_boton_durante"]["fotograma"] += 1
         manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
         with pytest.raises(ValueError, match="Fotograma inválido de sin_boton_durante"):
             replay()
+        manifest.write_bytes(records)
+        rows = list(map(json.loads, records.splitlines()))
+        before = rows[-1]["control_a"]["antes"]
+        path = output / before["archivo"]
+        original = path.read_bytes()
+        different = bytes([original[0] ^ 1]) + original[1:]
+        path.write_bytes(different)
+        before["sha256"] = hashlib.sha256(different).hexdigest()
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        with pytest.raises(ValueError, match="captura previa al control A no coincide con la secuencia principal"):
+            replay()
+        path.write_bytes(original)
         manifest.write_bytes(records)
         for offset in (-1, 1):
             metadata = json.loads(plan)

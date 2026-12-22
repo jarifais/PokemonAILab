@@ -240,7 +240,7 @@ def replay_idle(emulator, hold, wait, interval, source, context, regions=(), *, 
     return idle, result
 
 
-def check_control_evidence(source, event, final, hold, wait, expected_regions):
+def check_control_evidence(source, event, final, hold, wait, expected_regions, *, initial_sha256=None):
     """Comprueba tiempos, archivos e indicadores de las ramas antes de reproducirlas."""
     control = event["control_a"]
     if (not isinstance(control, dict) or control.get("requiere_revision") is not True
@@ -258,10 +258,13 @@ def check_control_evidence(source, event, final, hold, wait, expected_regions):
         if record.get("archivo") != path.relative_to(source).as_posix():
             raise ValueError(f"Archivo inválido de {label} en el control A.")
         rgb = _read_rgb(path, record.get("sha256"), f"la muestra {label} del control A")
-        if label == "antes" and expected_regions:
-            mismatches = control_mismatches(ScreenFrame(number, 160, 144, rgb), expected_regions)
-            if mismatches:
-                raise ValueError(f"La región {mismatches[0]} previa al control A no coincide con la captura archivada.")
+        if label == "antes":
+            if initial_sha256 is not None and record["sha256"] != initial_sha256:
+                raise ValueError("La captura previa al control A no coincide con la secuencia principal.")
+            if expected_regions:
+                mismatches = control_mismatches(ScreenFrame(number, 160, 144, rgb), expected_regions)
+                if mismatches:
+                    raise ValueError(f"La región {mismatches[0]} previa al control A no coincide con la captura archivada.")
     differs_during = control["durante"]["sha256"] != control["sin_boton_durante"]["sha256"]
     differs_after = event["sha256"] != control["sin_boton_despues"]["sha256"]
     if control["difiere_durante"] != differs_during or control["difiere_despues"] != differs_after:
@@ -434,7 +437,8 @@ class ReplayEvidence:
         if control_frames != extra:
             raise ValueError("La duración declarada de los controles A no coincide con los pasos del plan.")
         for final, (index, hold, wait) in expected_controls.items():
-            check_control_evidence(source, controls[final], final, hold, wait, step_regions[index])
+            check_control_evidence(source, controls[final], final, hold, wait, step_regions[index],
+                                   initial_sha256=wanted.get(final - hold - 1 - wait))
         for number, name in final_files.items():
             _read_final_rgb(source, number, name, wanted[number])
         if controls and metadata.get("mode") != EmulatorMode.LABORATORY.value:
