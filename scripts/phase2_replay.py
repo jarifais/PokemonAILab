@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+from bisect import bisect_right
 from pathlib import Path
 from stat import S_ISLNK
 
@@ -402,7 +403,8 @@ class ReplayEvidence:
         if any(wanted.get(row.frame.frame_number) != row.frame.sha256 for row in anchors):
             raise ValueError("La reproducción no incluye todas las muestras puntuadas de la secuencia.")
         anchor_locations = {row.frame.frame_number: row.location for row in anchors}
-        ordered = iter(sorted(wanted))
+        capture_numbers = sorted(wanted)
+        ordered = iter(capture_numbers)
         next_frame = next(ordered, None)
         steps = metadata["steps"]
         extra = metadata.get("control_frames", 0)
@@ -446,6 +448,22 @@ class ReplayEvidence:
         spacing = metadata.get("control_context_step")
         if spacing is not None and (type(spacing) is not int or not 1 <= spacing <= 32):
             raise ValueError("Intervalo de contexto del control A inválido.")
+        control_intervals = {}
+        for final, (_, hold, wait) in expected_controls.items():
+            release = final - wait
+            start_index = bisect_right(capture_numbers, release - hold - 1)
+            end_index = bisect_right(capture_numbers, final)
+            samples = capture_numbers[start_index:end_index]
+            interval = spacing
+            if "control_context_step" not in metadata:
+                # Las sesiones antiguas solo permiten inferir el intervalo.
+                interval = samples[0] - release
+                if not 1 <= interval <= wait:
+                    raise ValueError("Intervalo de contexto del control A inválido.")
+            stride = interval or wait
+            if samples != [*range(release + stride, final, stride), final]:
+                raise ValueError("El contexto del control A no respeta el intervalo.")
+            control_intervals[final] = interval
         summary = {"controles": len(controls), "difieren_durante": 0, "difieren_despues": 0,
                    "contexto": []}
         if regions:
@@ -465,12 +483,7 @@ class ReplayEvidence:
                 if requested != (event is not None):
                     raise ValueError("El control A no corresponde al paso declarado.")
                 if requested:
-                    interval = spacing
-                    if "control_context_step" not in metadata:
-                        # Las sesiones antiguas solo permiten inferir el intervalo.
-                        interval = next_frame - (stop - wait)
-                        if not 1 <= interval <= wait:
-                            raise ValueError("Intervalo de control A inválido.")
+                    interval = control_intervals[stop]
                     idle, comparison = replay_idle(emulator, hold, wait, interval, source, context, regions,
                                                    expected_regions=expected_regions)
                     summary["contexto"].append(comparison)
@@ -478,8 +491,6 @@ class ReplayEvidence:
                 while next_frame is not None and next_frame <= stop:
                     if next_frame <= emulator.frame_number:
                         raise ValueError("Captura fuera de la espera causal del plan.")
-                    if requested and next_frame != min(stop, emulator.frame_number + (interval or wait)):
-                        raise ValueError("El contexto del control A no respeta el intervalo.")
                     frame = emulator.step(next_frame - emulator.frame_number)
                     if frame.sha256 != wanted[next_frame]:
                         raise ValueError("La reproducción diverge de la captura declarada.")

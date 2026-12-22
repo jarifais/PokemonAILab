@@ -559,15 +559,20 @@ def test_replay_finds_transient_changes_and_rejects_incomplete_context(recorder,
     rows = list(map(json.loads, records.splitlines()))
     mislabeled = [dict(rows[0], context_only=False), *rows[1:]]
     extra = dict(rows[0], fotograma=155, archivo="155.rgb")
-    for subset, error in (
-        (mislabeled, "capturas finales"),
-        ([extra, *rows], "contexto"),
-        (rows[1::2] + rows[-1:], "contexto"),
-        (rows[-1:], "contexto"),
-    ):
-        manifest.write_text("".join(json.dumps(row) + "\n" for row in subset), encoding="utf-8")
-        with pytest.raises(ValueError, match=error):
-            replay()
+    def forbidden(*args):
+        pytest.fail("La cadencia incoherente debe rechazarse antes de buscar la ROM.")
+
+    with monkeypatch.context() as preflight:
+        preflight.setattr(phase2_replay, "locate_red", forbidden)
+        for subset, error in (
+            (mislabeled, "capturas finales"),
+            ([extra, *rows], "contexto"),
+            (rows[1::2] + rows[-1:], "contexto"),
+            (rows[-1:], "contexto"),
+        ):
+            manifest.write_text("".join(json.dumps(row) + "\n" for row in subset), encoding="utf-8")
+            with pytest.raises(ValueError, match=error):
+                replay()
     manifest.write_bytes(records)
     path = output / rows[0]["archivo"]
     original = path.read_bytes()
