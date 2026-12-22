@@ -74,8 +74,8 @@ def verify_layers(rgb, vram, oam, registers):
     return owner, composed, addresses, bx % 8, by % 8, window
 
 
-def tile_mask(value):
-    if isinstance(value, str) and re.fullmatch(r"(?:00|01){64}", value):
+def tile_mask(value, size=64):
+    if isinstance(value, str) and len(value) == 2 * size and re.fullmatch(r"(?:00|01)+", value):
         return bytes.fromhex(value)
     return None
 

@@ -143,24 +143,35 @@ def visible_npc(box, sprites, oam, group=None):
     if (width, height) != (16, 16) or not (0 <= x <= 144 and 0 <= y <= 80):
         return False
     references = {tile["slot"]: tile for tile in oam}
-    if len(references) != len(oam):
+    if len(references) != len(oam) or len({tile["slot"] for tile in sprites}) != len(sprites):
         return False
-    visible = []
+    occupied = np.zeros((144, 160), dtype=bool)
     for tile in sprites:
         reference = references.get(tile["slot"])
         if reference is None or reference["box"] != tile["box"]:
-            continue
-        mask = tile_mask(tile.get("mascara_visible"))
-        opaque = tile_mask(reference.get("opaque_mask"))
+            return False
+        if len(tile["box"]) != 4 or any(type(n) is not int for n in tile["box"]):
+            return False
+        left, top, w, h = tile["box"]
+        if not (0 < w <= 8 and 0 < h <= 16 and 0 <= left <= 160 - w and 0 <= top <= 144 - h):
+            return False
+        mask = tile_mask(tile.get("mascara_visible"), w * h)
+        opaque = tile_mask(reference.get("opaque_mask"), w * h)
         # La oclusión puede ocultar un píxel opaco, pero nunca revelar uno transparente.
-        if mask and opaque and any(mask) and all(v <= o for v, o in zip(mask, opaque, strict=True)):
-            visible.append(tile)
+        if not mask or not opaque or not any(mask) or any(v > o for v, o in zip(mask, opaque, strict=True)):
+            return False
+        # La reconstrucción asigna cada píxel a una sola pieza, incluso en los bordes.
+        region = occupied[top:top+h, left:left+w]
+        pixels = np.frombuffer(mask, dtype=np.bool_).reshape(h, w)
+        if (region & pixels).any():
+            return False
+        region |= pixels
     if group is None:
         candidates = [start for start, left, top in npc_groups(oam) if (left, top) == (x, y)]
         if len(candidates) != 1:
             return False
         group = candidates[0]
-    return (group, x, y) in npc_groups(visible)
+    return (group, x, y) in npc_groups(sprites)
 
 
 def proposals(row, patterns):

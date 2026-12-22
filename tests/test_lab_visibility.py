@@ -220,6 +220,23 @@ def test_visible_npc_pixels_must_be_opaque_in_matching_oam_tile(scripts, change)
     assert proposals(row, []) == []
 
 
+def test_visible_npc_requires_unique_pixel_ownership(scripts):
+    from propose_lab_annotations import visible_npc
+
+    tiles = [{"slot": i, "box": [x, y, 8, 8], "opaque_mask": "01" * 64}
+             for i, (x, y) in enumerate(((0, 8), (8, 8), (0, 16), (8, 16)), 4)]
+    sprites = [tile | {"mascara_visible": "01" + "00" * 63} for tile in tiles]
+    # Pieza recortada por el borde izquierdo. Sólo se ve su segundo píxel.
+    edge = {"slot": 0, "box": [0, 8, 2, 8], "opaque_mask": "01" * 16}
+    other = edge | {"mascara_visible": "00" + "01" + "00" * 14}
+    box = [0, 8, 16, 16]
+    assert visible_npc(box, sprites + [other], tiles + [edge])
+    conflict = other | {"mascara_visible": "01" + "00" * 15}
+    assert not visible_npc(box, sprites + [conflict], tiles + [edge])
+    assert not visible_npc(box, [conflict] + sprites, tiles + [edge])
+    assert not visible_npc(box, sprites + [sprites[0]], tiles)
+
+
 def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scripts, tmp_path):
     from pokemonailab.emulators import ScreenFrame
     from propose_lab_annotations import REFERENCE_VERSION, load_session, proposals
