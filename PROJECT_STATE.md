@@ -2072,3 +2072,14 @@ El recuento privado `phase2-gju8u7q3` confirmó 42 fotogramas sin localizar, rep
 Pasaron `python -m pip check`, `python -m pytest -q` (356 pruebas y un aviso de SDL2), `python scripts/check_git.py` y `git diff --check`. El desglose es informativo y se conservan los criterios de aceptación.
 
 La calibración aislada, el cotejo del PC y los controles direccionales se detuvieron por `PermissionError`. La revisión automática rechazó el reintento porque falló la solicitud de aprobación. Al recuperar el acceso de lectura a la ROM y a la sesión candidata, repetir esas tres comprobaciones. Después, grabar transiciones a combate en ubicaciones nuevas e incorporar y comprobar su contexto. Siguen pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.
+
+
+### 22 de diciembre de 2026 · Comprobación previa de la calibración OCR
+
+La comprobación privada de calibración se detenía al comparar el informe actual con uno archivado antes del desglose por escena de fotogramas sin ubicación. Actualicé el script de contraste para verificar ese desglose y su total por separado. Tras retirar de la comparación esos dos campos nuevos, el resto del informe sigue cotejándose íntegramente con el archivo histórico.
+
+La comprobación previa terminó correctamente y reprodujo el plan existente de 3296 fotogramas con una sola captura final. Volvió a identificar cuatro secuencias que comparten imágenes iguales o visualmente similares con el recorrido archivado. Al retirarlas quedan 37 fotogramas, sin combate ni transición y con tres de los 14 campos OCR. La grabación aislada llegó a la lectura de la ROM y devolvió `PermissionError`. El cotejo del PC y los controles direccionales también devolvieron `PermissionError`. La revisión automática rechazó el reintento porque falló la solicitud de aprobación.
+
+El recuento privado `phase2-u9jik3we` confirmó 182 imágenes de desarrollo, 165 de prueba en las cinco escenas y 154 referencias para 14 campos OCR. Faltan 318 imágenes para alcanzar el mínimo de 500. Elementos interactivos sigue siendo la única entidad por debajo del mínimo de cobertura, con 80 revisiones y 20 positivos pendientes en al menos dos secuencias. Los 14 campos OCR tienen algún carácter sin referencia exacta inequívoca. Pasaron `python -m pip check`, `python -m pytest -q` (356 pruebas y un aviso de SDL2), `python scripts/check_git.py` y `git diff --check`.
+
+Al recuperar el acceso de lectura a la ROM y a la sesión candidata, ejecutar la calibración aislada, cotejar las 15 capturas del PC y repetir los dos controles direccionales. Después, grabar transiciones a combate en ubicaciones nuevas e incorporar y comprobar su contexto. Siguen pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.
