@@ -11,7 +11,7 @@ from pokemonailab.emulators import ScreenFrame
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Entity
-from lab_visibility import REFERENCE_VERSION, npc_groups, tile_mask
+from lab_visibility import REFERENCE_VERSION, SHADES, has_cell_contrast, npc_groups, tile_mask
 from phase2_replay import capture_schedule
 from record_vision import npc_interaction_group
 
@@ -60,8 +60,11 @@ def check_visible_cells(frame, cells, occupied):
             raise ValueError(f"Celda con sprite visible en ({x}, {y}) del fotograma {frame.frame_number}.")
         seen.add((x, y))
         tile = rgb[y:y + 8, x:x + 8]
-        if not np.all(tile == tile[:, :, :1]) or hashlib.sha256(tile[:, :, 0].tobytes()).hexdigest() != digest:
+        shades = tile[:, :, 0]
+        if not np.all(tile == tile[:, :, :1]) or hashlib.sha256(shades.tobytes()).hexdigest() != digest:
             raise ValueError(f"Celda incompatible con el RGB en ({x}, {y}) del fotograma {frame.frame_number}.")
+        if not has_cell_contrast(shades) or not np.isin(shades, SHADES).all():
+            raise ValueError(f"Celda uniforme o fuera de la paleta DMG en ({x}, {y}) del fotograma {frame.frame_number}.")
 
 
 def read_capture(directory, row):

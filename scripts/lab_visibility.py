@@ -10,6 +10,10 @@ SHADES = np.array([255, 153, 85, 0], dtype=np.uint8)
 REFERENCE_VERSION = 1
 
 
+def has_cell_contrast(pixels):
+    return bool((pixels != pixels[0, 0]).any())
+
+
 def decode_tiles(vram):
     planes = np.frombuffer(vram[:0x1800], dtype=np.uint8).reshape(384, 8, 2)
     bits = np.unpackbits(planes[..., None], axis=-1)
@@ -123,7 +127,7 @@ def verified_references(emulator, frame, oam_tiles):
             index = addresses[y, x]
             pixels = composed[region]
             if (not selected[0] & 1 or px[y, x] or py[y, x] or (owner[region] >= 0).any()
-                    or (pixels == pixels[0, 0]).all()
+                    or not has_cell_contrast(pixels)
                     or not (addresses[region] == index).all()
                     or not (window[region] == window[y, x]).all()
                     or not (px[region] == np.arange(8)).all()

@@ -148,6 +148,26 @@ def test_lab_cell_digests_must_match_archived_rgb(scripts, tmp_path):
             read([[bad_x, y, digest]])
 
 
+@pytest.mark.parametrize("base, corner", [(0, 0), (85, 85), (153, 153), (255, 255), (0, 154)])
+def test_background_cell_requires_dmg_contrast_even_with_matching_digest(scripts, base, corner):
+    import hashlib
+    from pokemonailab.emulators import ScreenFrame
+    from propose_lab_annotations import check_visible_cells
+
+    pixels = np.full((144, 160, 3), base, dtype=np.uint8)
+    occupied = np.zeros((144, 160), dtype=bool)
+
+    def check(shade):
+        pixels[-1, -1] = shade
+        frame = ScreenFrame(11, 160, 144, pixels.tobytes())
+        digest = hashlib.sha256(pixels[-8:, -8:, 0].tobytes()).hexdigest()
+        check_visible_cells(frame, [[152, 136, digest]], occupied)
+
+    check(255 if base == 0 else 0)
+    with pytest.raises(ValueError, match=r"DMG.*152, 136.*fotograma 11"):
+        check(corner)
+
+
 def test_background_cell_excludes_visible_sprite_pixels(scripts, tmp_path):
     import hashlib
     from pokemonailab.emulators import ScreenFrame
