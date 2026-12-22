@@ -585,6 +585,12 @@ def test_replay_finds_transient_changes_and_rejects_incomplete_context(recorder,
             with pytest.raises(ValueError, match="contexto"):
                 replay()
         path.write_bytes(original)
+        anchor = SimpleNamespace(
+            checkpoint_sha256=rows[0]["checkpoint_sha256"], location="0",
+            frame=ScreenFrame(rows[0]["fotograma"], 160, 144, original),
+        )
+        with pytest.raises(ValueError, match="muestra puntuada.*captura final"):
+            phase2_replay.ReplayEvidence.replay_session(output, checkpoint, [anchor])
 
 
 def test_region_changes_count_pixels_and_reject_invalid_bounds(monkeypatch):

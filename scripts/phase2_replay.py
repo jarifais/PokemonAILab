@@ -419,6 +419,8 @@ class ReplayEvidence:
         final_frames = final_files.keys()
         if not final_frames <= expected_final <= final_frames | unclassified_frames:
             raise ValueError("Las capturas finales del manifiesto no coinciden con los pasos del plan.")
+        if not anchor_locations.keys() <= final_frames | unclassified_frames:
+            raise ValueError("Una muestra puntuada debe ser una captura final y no de contexto.")
         for index, number in schedule.items():
             expected_digest = steps[index].get("sha256")
             if expected_digest is not None and wanted[number] != expected_digest:

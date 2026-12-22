@@ -2280,3 +2280,12 @@ Antes de buscar la ROM, el reproductor coteja la huella prevista de cada paso co
 El recuento privado `phase2-wkf14c2x` confirmó 182 imágenes de desarrollo, las cinco escenas, las 14 entidades y 154 referencias para 14 campos OCR. Faltan 318 imágenes para alcanzar 500, además de 80 revisiones y 20 positivos de elementos interactivos en al menos dos secuencias. Pasaron `python -m pip check`, `python -m pytest -q` (357 pruebas y un aviso de SDL2), `python scripts/check_git.py` y `git diff --check`.
 
 Los controles de los carteles, la calibración, el cotejo del PC y los controles direccionales devolvieron `PermissionError`. La revisión automática rechazó el reintento de los carteles porque falló la solicitud de aprobación. Al recuperar el acceso de lectura, comparar A y la espera desde el mismo estado para cada cartel y repetir el resto de comprobaciones. Siguen pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.
+
+
+### 22 de diciembre de 2026 · Capturas de contexto entre las muestras puntuadas
+
+El reproductor rechaza antes de buscar la ROM una muestra puntuada cuya captura está marcada como contexto. Una regresión con cartucho sintético comprueba el rechazo incluso cuando la huella RGB coincide. La primera ejecución detectó que exigir un paso con captura explícita también excluía manifiestos antiguos sin clasificación. Ajusté la comprobación para conservar esos manifiestos y la suite completa pasó.
+
+El recuento privado `phase2-07q00hj_` confirmó 182 imágenes de desarrollo, las cinco escenas, las 14 entidades y 154 referencias para 14 campos OCR. Faltan 318 imágenes para alcanzar 500, además de 80 revisiones y 20 positivos de elementos interactivos en al menos dos secuencias. Pasaron `python -m pip check`, `python -m pytest -q` (357 pruebas y un aviso de SDL2), `python scripts/check_git.py` y `git diff --check`.
+
+Los controles de los carteles, la calibración, el cotejo del PC y los controles direccionales devolvieron `PermissionError`. La revisión automática rechazó el reintento de los carteles porque falló la solicitud de aprobación. Al recuperar el acceso de lectura, comparar A y la espera desde el mismo estado para cada cartel y repetir el resto de comprobaciones. Siguen pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.
