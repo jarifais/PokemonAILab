@@ -14,7 +14,7 @@ from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Box
-from record_vision import capture_requested, control_mismatches, control_regions, idle_control
+from record_vision import capture_step_fields, control_mismatches, control_regions, idle_control
 
 
 def _step_timing(step):
@@ -38,7 +38,7 @@ def _capture_timeline(steps, start_frame, capture_numbers=(), *, context_step=No
     context_schedule = []
     number = start_frame
     for index, step in enumerate(steps):
-        capture = capture_requested(step, index)
+        capture, _ = capture_step_fields(step, index)
         button, hold, wait = _step_timing(step)
         release = number + (hold + 1 if button else 0)
         if bisect_right(capture_numbers, number) != bisect_right(capture_numbers, release):
@@ -118,7 +118,7 @@ def check_boot_captures(directory, reference_steps, *, rom_sha256):
         raise ValueError("El plan de arranque y su referencia deben contener una lista de pasos.")
     for plan_steps in (steps, reference_steps):
         for index, step in enumerate(plan_steps):
-            capture_requested(step, index)
+            capture_step_fields(step, index)
     if len(steps) != len(reference_steps) or any(
         recorded != {key: value for key, value in reference.items()
                      if key != "sha256" or "sha256" in recorded}

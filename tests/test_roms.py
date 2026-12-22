@@ -1,8 +1,10 @@
 import hashlib
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from pokemonailab import roms
 from pokemonailab.roms import import_rom, locate_red
 from pokemonailab.storage import LocalStorage
 
@@ -33,6 +35,36 @@ def test_concurrent_imports_deduplicate_and_leave_source_untouched(tmp_path):
     assert list(storage.directory("roms").iterdir()) == [saved.path]
     assert saved.path.read_bytes() == source.read_bytes() == data
     assert save.read_bytes() == b"datos de prueba"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="El fallo de uso compartido se observó en Windows.")
+@pytest.mark.parametrize("transient", [True, False])
+def test_deduplication_handles_windows_read_contention(tmp_path, monkeypatch, transient):
+    source = tmp_path / "export.gb"
+    data = _gb_header()
+    source.write_bytes(data)
+    storage = LocalStorage(tmp_path / "library")
+    saved = import_rom(storage, source)
+    read_rom = roms._read_rom
+    reads = 0
+
+    def contended_read(path):
+        nonlocal reads
+        if path == saved.path:
+            reads += 1
+            if reads == 1 or not transient:
+                raise PermissionError(13, "Acceso denegado", path)
+        return read_rom(path)
+
+    monkeypatch.setattr(roms, "_read_rom", contended_read)
+    if transient:
+        assert import_rom(storage, source) == saved
+        assert reads == 2
+    else:
+        with pytest.raises(PermissionError):
+            import_rom(storage, source)
+        assert reads == 5
+    assert saved.path.read_bytes() == source.read_bytes() == data
 
 
 def test_imports_gbc_and_gba_without_emulating(tmp_path):

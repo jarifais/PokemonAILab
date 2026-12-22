@@ -66,6 +66,8 @@ def test_checks_complete_boot_session_without_opening_rom(recorder, tmp_path, mo
         phase2_replay.check_boot_captures(session, [reference[0], None], rom_sha256=digest)
     with pytest.raises(ValueError, match="captura del paso 1.*booleana"):
         phase2_replay.check_boot_captures(session, [reference[0], dict(reference[1], captura=1)], rom_sha256=digest)
+    with pytest.raises(ValueError, match="huella SHA-256 del paso 1"):
+        phase2_replay.check_boot_captures(session, [reference[0], dict(reference[1], sha256="z" * 64)], rom_sha256=digest)
 
     session_file = session / "session.json"
     original_session = session_file.read_text(encoding="utf-8")
@@ -210,6 +212,8 @@ def test_recording_rejects_duplicate_plan_keys_before_rom_lookup(recorder, tmp_p
 @pytest.mark.parametrize(("invalid", "message"), [
     (None, "paso 1 del plan debe ser un objeto JSON"),
     ({"captura": 1}, "captura del paso 1 debe ser booleana"),
+    ({"sha256": "a" * 63}, "huella SHA-256 del paso 1"),
+    ({"sha256": 7}, "huella SHA-256 del paso 1"),
 ])
 def test_recording_rejects_malformed_steps_before_rom_lookup(recorder, monkeypatch, capsys, invalid, message):
     module, run = recorder
@@ -551,6 +555,7 @@ def test_a_control_matches_elapsed_time_and_preserves_replay(recorder, tmp_path,
         (None, "lista de pasos"),
         ([session["steps"][0], None], "paso 1.*objeto JSON"),
         ([session["steps"][0], dict(session["steps"][1], captura=1)], "captura del paso 1.*booleana"),
+        ([session["steps"][0], dict(session["steps"][1], sha256="a" * 65)], "huella SHA-256 del paso 1"),
     ):
         session_file.write_text(json.dumps(dict(session, steps=invalid_steps)), encoding="utf-8")
         with pytest.raises(ValueError, match=message):

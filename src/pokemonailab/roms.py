@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,6 +66,18 @@ def _read_rom(path: Path) -> bytes:
     return data
 
 
+def _read_published_copy(path: Path) -> bytes:
+    for delay in (0.01, 0.02, 0.04, 0.08):
+        try:
+            return _read_rom(path)
+        except PermissionError as exc:
+            # En Windows, open() puede comunicar una infracción de uso compartido como EACCES sin winerror.
+            if os.name != "nt" or getattr(exc, "winerror", None) not in (None, 32):
+                raise
+            time.sleep(delay)
+    return _read_rom(path)
+
+
 def _publish_copy(destination: Path, data: bytes) -> None:
     if not os.path.lexists(destination):
         with tempfile.NamedTemporaryFile(prefix="import-", dir=destination.parent, delete=False) as temporary:
@@ -83,7 +96,7 @@ def _publish_copy(destination: Path, data: bytes) -> None:
                 pass  # Otro proceso publicó la misma referencia durante la copia.
             finally:
                 pending.unlink(missing_ok=True)
-    if destination.is_symlink() or not destination.is_file() or _read_rom(destination) != data:
+    if destination.is_symlink() or not destination.is_file() or _read_published_copy(destination) != data:
         raise ValueError("La copia privada existente no coincide con su SHA-256.")
 
 

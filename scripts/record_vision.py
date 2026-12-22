@@ -17,13 +17,16 @@ from pokemonailab.visual_entities import Box
 from lab_visibility import verified_references
 
 
-def capture_requested(step, index):
+def capture_step_fields(step, index):
     if not isinstance(step, dict):
         raise ValueError(f"El paso {index} del plan debe ser un objeto JSON.")
     capture = step.get("captura", False)
     if type(capture) is not bool:
         raise ValueError(f"La marca de captura del paso {index} debe ser booleana.")
-    return capture
+    expected = step.get("sha256")
+    if expected is not None and (not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{64}", expected)):
+        raise ValueError(f"La huella SHA-256 del paso {index} debe tener 64 dígitos hexadecimales en minúsculas.")
+    return capture, expected
 
 
 def visible_oam(emulator):
@@ -195,7 +198,7 @@ def main():
     control_frames = 0
     for index, row in enumerate(rows):
         try:
-            capture = capture_requested(row, index)
+            capture, expected = capture_step_fields(row, index)
         except ValueError as exc:
             parser.error(str(exc))
         button = Button(row["boton"]) if "boton" in row else None
@@ -211,7 +214,6 @@ def main():
         save_checkpoint = row.get("guardar_checkpoint", False)
         if type(save_checkpoint) is not bool or (save_checkpoint and (not capture or args.checkpoint is None)):
             parser.error("guardar_checkpoint requiere una captura en modo laboratorio.")
-        expected = row.get("sha256")
         npc_before = row.get("npc_antes_sha256")
         if npc_before is not None and (not args.reference_oam or button is not Button.A or not capture
                                       or not expected or not isinstance(npc_before, str)):
