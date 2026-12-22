@@ -1,14 +1,33 @@
 """Reproduce referencias visuales revisadas en lotes privados de laboratorio."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
+
+import numpy as np
 
 from pokemonailab.emulators import ScreenFrame
 from pokemonailab.storage import LocalStorage
 from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Entity
 from lab_visibility import REFERENCE_VERSION
+
+
+def check_visible_cells(frame, cells):
+    """Coteja las huellas DMG de las celdas con la captura RGB archivada."""
+    rgb = np.frombuffer(frame.rgb, dtype=np.uint8).reshape(frame.height, frame.width, 3)
+    seen = set()
+    for x, y, digest in cells:
+        if (type(x) is not int or type(y) is not int or x % 8 or y % 8
+                or not (0 <= x <= frame.width - 8 and 0 <= y <= frame.height - 8)):
+            raise ValueError(f"Celda fuera de la cuadrícula en el fotograma {frame.frame_number}.")
+        if (x, y) in seen:
+            raise ValueError(f"Celda duplicada en ({x}, {y}) del fotograma {frame.frame_number}.")
+        seen.add((x, y))
+        tile = rgb[y:y + 8, x:x + 8]
+        if not np.all(tile == tile[:, :, :1]) or hashlib.sha256(tile[:, :, 0].tobytes()).hexdigest() != digest:
+            raise ValueError(f"Celda incompatible con el RGB en ({x}, {y}) del fotograma {frame.frame_number}.")
 
 
 def load_session(directory):
@@ -49,6 +68,7 @@ def load_session(directory):
             frame = ScreenFrame(row["fotograma"], 160, 144, path.read_bytes())
             if frame.sha256 != row["sha256"]:
                 raise ValueError("La huella de la captura no coincide.")
+            check_visible_cells(frame, evidence.get("celdas", []))
             row.setdefault("checkpoint_sha256", metadata["checkpoint_sha256"])
             rows[frame_number] = row
     return rows

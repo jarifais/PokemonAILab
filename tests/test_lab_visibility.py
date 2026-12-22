@@ -111,6 +111,43 @@ def test_lab_references_require_the_same_frame_even_when_pixels_repeat(scripts, 
             verified_references(emulator, current, tiles)
 
 
+@pytest.mark.integration
+def test_lab_cell_digests_must_match_archived_rgb(scripts, tmp_path):
+    from lab_visibility import verified_references
+    from pokemonailab.emulators import EmulatorMode, PyBoyEmulator
+    from propose_lab_annotations import load_session
+    from record_vision import visible_oam
+    from synthetic_rom import write_synthetic_rom
+
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb")
+    with PyBoyEmulator(rom, mode=EmulatorMode.LABORATORY) as emulator:
+        frame = emulator.step(180)
+        evidence = verified_references(emulator, frame, visible_oam(emulator))
+    cells = evidence["celdas"]
+    assert cells
+    metadata = dict(mode="laboratorio", checkpoint_sha256="a" * 64, context_step=None)
+    (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
+    row = dict(fotograma=frame.frame_number, archivo="180.rgb", sha256=frame.sha256,
+               context_only=False, sesion=tmp_path.name, checkpoint_sha256=metadata["checkpoint_sha256"],
+               visibilidad_laboratorio=evidence)
+    (tmp_path / row["archivo"]).write_bytes(frame.rgb)
+
+    def read(entries):
+        evidence["celdas"] = entries
+        (tmp_path / "captures.jsonl").write_text(json.dumps(row), encoding="utf-8")
+        return load_session(tmp_path)
+
+    assert read(cells)[frame.frame_number] == row
+    x, y, digest = cells[-1]
+    with pytest.raises(ValueError, match="incompatible con el RGB.*180"):
+        read([[x, y, "0" * 64]])
+    with pytest.raises(ValueError, match="duplicada.*180"):
+        read([cells[-1], cells[-1]])
+    for bad_x in (-8, 1, 160):
+        with pytest.raises(ValueError, match="cuadrícula.*180"):
+            read([[bad_x, y, digest]])
+
+
 def test_reconstruction_excludes_hidden_sprites_and_checks_rendered_pixels(scripts):
     from lab_visibility import verify_layers
 
