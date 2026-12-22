@@ -12,6 +12,7 @@ import numpy as np
 from pokemonailab.emulators import Button, Checkpoint, EmulatorMode, PyBoyEmulator
 from pokemonailab.roms import locate_red
 from pokemonailab.storage import LocalStorage
+from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Box
 from lab_visibility import verified_references
 
@@ -175,7 +176,10 @@ def main():
                         help="Contrasta OAM y tilemap con el RGB, sólo en laboratorio.")
     args = parser.parse_args()
     storage = LocalStorage(args.data_dir)
-    rows = json.loads(args.plan.read_text(encoding="utf-8-sig"))
+    try:
+        rows = json.loads(args.plan.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_json_keys)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not isinstance(rows, list) or not 1 <= len(rows) <= 5000:
         parser.error("Introduce un plan con entre 1 y 5 000 pasos.")
     actions = []

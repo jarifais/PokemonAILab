@@ -2199,3 +2199,12 @@ El grabador y el reproductor rechazan las regiones previas a A vacías o fuera d
 El informe `phase2-w_auxl30` confirmó 182 imágenes de desarrollo, las cinco escenas, las 14 entidades y 154 referencias para 14 campos OCR. Faltan 318 imágenes para alcanzar 500. Elementos interactivos sigue con 80 revisiones y 20 positivos pendientes en al menos dos secuencias. Pasaron `python -m pip check`, `python -m pytest -q` (356 pruebas y un aviso de SDL2), `python scripts/check_git.py` y `git diff --check`.
 
 Los controles de los carteles, la calibración, el cotejo del PC y los controles direccionales devolvieron `PermissionError`. La revisión automática rechazó el reintento de los carteles porque falló la solicitud de aprobación. Al recuperar el acceso de lectura, comparar A y la espera desde el mismo estado para cada cartel y repetir el resto de comprobaciones. Siguen pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.
+
+
+### 22 de diciembre de 2026 · Claves duplicadas en los planes de grabación
+
+El grabador rechaza claves JSON duplicadas al leer el plan, antes de buscar la ROM. Una regresión comprueba que una segunda clave `control_a` no puede ocultar la primera. El grabador usa el mismo analizador de claves que el reproductor. Los cinco planes archivados de los carteles se leyeron con el analizador estricto y cada uno conserva su control A.
+
+El informe `phase2-al5f3sm1` confirmó 182 imágenes de desarrollo, las cinco escenas, las 14 entidades y 154 referencias para 14 campos OCR. Faltan 318 imágenes para alcanzar 500. Elementos interactivos sigue con 80 revisiones y 20 positivos pendientes en al menos dos secuencias. Pasaron `python -m pip check`, `python -m pytest -q` (357 pruebas y un aviso de SDL2), `python scripts/check_git.py` y `git diff --check`.
+
+Los controles de los carteles, la calibración, el cotejo del PC y los controles direccionales devolvieron `PermissionError`. La revisión automática rechazó el reintento de los carteles porque falló la solicitud de aprobación. Al recuperar el acceso de lectura, comparar A y la espera desde el mismo estado para cada cartel y repetir el resto de comprobaciones. Siguen pendientes el corpus definitivo nuevo, la configuración, la congelación y una ejecución satisfactoria de `validate_phase2.py --frozen`. La fase 2 sigue abierta.

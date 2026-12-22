@@ -141,6 +141,22 @@ def test_control_requires_lab_and_captured_a(recorder, button, capture, control,
     assert "control_a requiere" in capsys.readouterr().err
 
 
+def test_recording_rejects_duplicate_plan_keys_before_rom_lookup(recorder, tmp_path, monkeypatch, capsys):
+    module, _ = recorder
+    plan = tmp_path / "duplicate-plan.json"
+    plan.write_text('[{"boton":"a","control_a":true,"control_a":false,"captura":true}]', encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["record_vision.py", "test", str(plan), "--data-dir", str(tmp_path)])
+
+    def forbidden(*args):
+        pytest.fail("El plan duplicado debe rechazarse antes de buscar la ROM.")
+
+    monkeypatch.setattr(module, "locate_red", forbidden)
+    with pytest.raises(SystemExit) as error:
+        module.main()
+    assert error.value.code == 2
+    assert "Clave duplicada: 'control_a'" in capsys.readouterr().err
+
+
 def test_control_regions_use_exact_rgb_and_validate_plan(recorder):
     module, _ = recorder
     screen = SimpleNamespace(width=3, height=2, rgb=bytes(range(18)))
