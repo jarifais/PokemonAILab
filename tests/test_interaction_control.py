@@ -155,6 +155,13 @@ def test_control_regions_use_exact_rgb_and_validate_plan(recorder):
     for bad in (None, [], [None], [dict(region, caja=[False, 0, 2, 2])], [dict(region, sha256="x" * 64)]):
         with pytest.raises(ValueError, match="regiones_antes"):
             module.control_regions({"control_a": True, "regiones_antes": bad})
+    for coordinates in ([-1, 0, 2, 2], [0, 0, 0, 2], [159, 0, 2, 2], [0, 143, 2, 2]):
+        with pytest.raises(ValueError, match="fuera de pantalla o vacía"):
+            module.control_regions({"control_a": True, "regiones_antes": [dict(region, caja=coordinates)]})
+    edge = dict(region, caja=[159, 143, 1, 1])
+    assert module.control_regions({"control_a": True, "regiones_antes": [edge]}) == [
+        (Box(159, 143, 1, 1), digest),
+    ]
     with pytest.raises(ValueError, match="fuera"):
         module.region_sha256(screen, Box(2, 0, 2, 2))
 
@@ -604,7 +611,20 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
         pytest.fail("Los controles incoherentes deben rechazarse antes de abrir la ROM.")
 
     with monkeypatch.context() as preflight:
+        preflight.setattr(module, "locate_red", forbidden)
         preflight.setattr(phase2_replay, "locate_red", forbidden)
+        regions = [{"caja": [159, 143, 2, 1], "sha256": "0" * 64}]
+        with pytest.raises(SystemExit) as error:
+            run([dict(action, regiones_antes=regions)], "--checkpoint", str(checkpoint))
+        assert error.value.code == 2
+        assert "Caja fuera de pantalla" in capsys.readouterr().err
+        metadata = json.loads(plan)
+        metadata["steps"][0]["regiones_antes"] = regions
+        session.write_text(json.dumps(metadata), encoding="utf-8")
+        manifest.write_bytes(records)
+        with pytest.raises(ValueError, match="Caja fuera de pantalla"):
+            replay()
+        session.write_bytes(plan)
         rows = list(map(json.loads, records.splitlines()))
         del rows[0]["control_a"]
         manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")

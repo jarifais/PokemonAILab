@@ -85,10 +85,13 @@ def control_regions(step):
         box = region.get("caja") if isinstance(region, dict) else None
         if not isinstance(box, list) or len(box) != 4 or any(type(n) is not int for n in box):
             raise ValueError("Caja inválida en regiones_antes.")
+        x, y, width, height = box
+        if x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > 160 or y + height > 144:
+            raise ValueError("Caja fuera de pantalla o vacía en regiones_antes.")
         digest = region.get("sha256")
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
             raise ValueError("Huella inválida en regiones_antes.")
-        result.append((Box(*box), digest))
+        result.append((Box(x, y, width, height), digest))
     return result
 
 
@@ -172,7 +175,6 @@ def main():
                         help="Contrasta OAM y tilemap con el RGB, sólo en laboratorio.")
     args = parser.parse_args()
     storage = LocalStorage(args.data_dir)
-    rom = locate_red(storage, args.sha256)
     rows = json.loads(args.plan.read_text(encoding="utf-8-sig"))
     if not isinstance(rows, list) or not 1 <= len(rows) <= 5000:
         parser.error("Introduce un plan con entre 1 y 5 000 pasos.")
@@ -207,6 +209,7 @@ def main():
                    for button, advance, hold, *_ in actions)
     if args.max_frames is not None and not 1 <= duration + control_frames <= args.max_frames:
         parser.error(f"El plan necesita {duration + control_frames} fotogramas y excede el presupuesto indicado.")
+    rom = locate_red(storage, args.sha256)
 
     checkpoint = None
     checkpoint_hash = None

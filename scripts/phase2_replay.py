@@ -394,6 +394,7 @@ class ReplayEvidence:
                     raise ValueError("El control A exige una pulsación A con captura.")
                 expected_controls.add(schedule[index])
                 control_frames += hold + 1 + wait
+        step_regions = [control_regions(step) for step in steps]
         if expected_controls != controls.keys():
             raise ValueError("Cada control A debe corresponder al fotograma final de su paso.")
         if control_frames != extra:
@@ -414,13 +415,12 @@ class ReplayEvidence:
                            expected_rom_sha256=rom.sha256) as emulator:
             emulator.restore_checkpoint(checkpoint)
             end = scheduled_end
-            for step in steps:
+            for step, expected_regions in zip(steps, step_regions, strict=True):
                 button, hold, wait = _step_timing(step)
                 stop = emulator.frame_number + wait + (hold + 1 if button else 0)
                 if stop > end:
                     raise ValueError("La reproducción excede su duración declarada.")
                 requested = step.get("control_a", False)
-                expected_regions = control_regions(step)
                 event = controls.pop(stop, None)
                 if requested != (event is not None):
                     raise ValueError("El control A no corresponde al paso declarado.")
