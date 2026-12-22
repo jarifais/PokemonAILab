@@ -14,7 +14,7 @@ from pokemonailab.visual_corpus import unique_json_keys
 from pokemonailab.visual_entities import Entity
 from lab_visibility import REFERENCE_VERSION, npc_groups
 from phase2_replay import capture_schedule
-from record_vision import npc_interaction_box
+from record_vision import npc_interaction_group
 
 
 def check_visible_cells(frame, cells):
@@ -104,10 +104,12 @@ def load_session(directory):
                         or before["fotograma"] >= frame_number
                         or interaction.get("antes_sha256") != before["sha256"]):
                     raise ValueError(f"Referencia previa de NPC incorrecta en la línea {number}.")
-                box = npc_interaction_box(read_capture(directory, before), before.get("referencia_oam", []),
-                                          frame, row.get("referencia_oam", []))
-                if box is None or list(box) != interaction.get("box"):
+                group = npc_interaction_group(read_capture(directory, before), before.get("referencia_oam", []),
+                                              frame, row.get("referencia_oam", []))
+                if group is None or list(group[1]) != interaction.get("box"):
                     raise ValueError(f"Interacción de NPC incompatible en la línea {number}.")
+                # Derivar el grupo de ambas capturas, sin confiar en un índice del manifiesto.
+                interaction["grupo_oam"] = group[0]
                 if "steps" in metadata:
                     if captures is None:
                         steps = metadata["steps"]
@@ -142,7 +144,7 @@ def tile_mask(value):
     return None
 
 
-def visible_npc(box, sprites, oam):
+def visible_npc(box, sprites, oam, group=None):
     """Cada pieza del NPC debe mostrar al menos un píxel opaco de su referencia OAM."""
     x, y, width, height = box
     if (width, height) != (16, 16) or not (0 <= x <= 144 and 0 <= y <= 80):
@@ -160,7 +162,12 @@ def visible_npc(box, sprites, oam):
         # La oclusión puede ocultar un píxel opaco, pero nunca revelar uno transparente.
         if mask and opaque and any(mask) and all(v <= o for v, o in zip(mask, opaque, strict=True)):
             visible.append(tile)
-    return any((left, top) == (x, y) for _, left, top in npc_groups(visible))
+    if group is None:
+        candidates = [start for start, left, top in npc_groups(oam) if (left, top) == (x, y)]
+        if len(candidates) != 1:
+            return False
+        group = candidates[0]
+    return (group, x, y) in npc_groups(visible)
 
 
 def proposals(row, patterns):
@@ -177,7 +184,8 @@ def proposals(row, patterns):
                 result.setdefault((entity, x, y, width, height), set()).add(source)
     if interaction := row.get("propuesta_npc"):
         x, y, width, height = interaction["box"]
-        if visible_npc(interaction["box"], evidence["sprites"], row.get("referencia_oam", [])):
+        if visible_npc(interaction["box"], evidence["sprites"], row.get("referencia_oam", []),
+                       interaction.get("grupo_oam")):
             result.setdefault((Entity.NPC, x, y, width, height), set()).add(interaction["antes_sha256"])
     return [{"entity": entity, "box": [x, y, width, height], "referencias": sorted(sources)}
             for (entity, x, y, width, height), sources in sorted(result.items())]

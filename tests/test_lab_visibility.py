@@ -222,7 +222,7 @@ def test_visible_npc_pixels_must_be_opaque_in_matching_oam_tile(scripts, change)
 
 def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scripts, tmp_path):
     from pokemonailab.emulators import ScreenFrame
-    from propose_lab_annotations import REFERENCE_VERSION, load_session
+    from propose_lab_annotations import REFERENCE_VERSION, load_session, proposals
 
     metadata = dict(mode="laboratorio", checkpoint_sha256="a" * 64, context_step=1)
     (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
@@ -251,7 +251,20 @@ def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scr
         return load_session(tmp_path)
 
     last = after | {"propuesta_npc": interaction}
-    assert read(before, context, last) == {6: last}
+    # Un segundo grupo aparece en la misma caja al abrirse el diálogo.
+    original = [tile | {"opaque_mask": "01" * 64} for tile in tiles]
+    new = [tile | {"slot": tile["slot"] + 4} for tile in original]
+    for group, count in ((new, 0), (original, 1)):
+        sprites = [tile | {"mascara_visible": "01" * 64} for tile in group]
+        evidence = after["visibilidad_laboratorio"] | {"celdas": [], "sprites": sprites}
+        overlap = last | {"referencia_oam": original + new, "visibilidad_laboratorio": evidence,
+                          "propuesta_npc": interaction | {"grupo_oam": 8}}
+        loaded = read(before, context, overlap)
+        assert loaded[6]["propuesta_npc"]["grupo_oam"] == 4
+        assert len(proposals(loaded[6], [])) == count
+
+    expected = {6: last | {"propuesta_npc": interaction | {"grupo_oam": 4}}}
+    assert read(before, context, last) == expected
     with pytest.raises(ValueError, match="NPC.*línea 1"):
         read(last)
     for change in ({"antes_sha256": context["sha256"]}, {"box": [16, 16, 16, 16]}):
@@ -267,7 +280,7 @@ def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scr
             with pytest.raises(ValueError, match="NPC.*plan.*línea 3"):
                 read(before, context, last)
         else:
-            assert read(before, context, last) == {6: last}
+            assert read(before, context, last) == expected
     metadata["steps"][-1] = step
     metadata["steps"][0]["sha256"] = context["sha256"]
     (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
@@ -275,7 +288,7 @@ def test_npc_session_rechecks_interaction_against_previous_non_context_frame(scr
         read(before, context, last)
     metadata["steps"][0]["sha256"] = before["sha256"]
     (tmp_path / "session.json").write_text(json.dumps(metadata), encoding="utf-8")
-    assert read(before, context, last) == {6: last}
+    assert read(before, context, last) == expected
     pixels[0, 0] = 255
     with pytest.raises(ValueError, match="NPC.*línea 3"):
         read(before, context, last | capture(6))

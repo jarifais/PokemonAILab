@@ -56,8 +56,8 @@ def visible_oam(emulator):
     return result
 
 
-def npc_interaction_box(before, before_tiles, after, after_tiles):
-    """Propone el sprite que cambia al abrir un diálogo en una repetición verificada."""
+def npc_interaction_group(before, before_tiles, after, after_tiles):
+    """Identifica el grupo OAM y la caja que cambian al abrir un diálogo."""
     first = np.frombuffer(before.rgb, dtype=np.uint8).reshape(144, 160, 3)
     last = np.frombuffer(after.rgb, dtype=np.uint8).reshape(144, 160, 3)
     changed = np.any(first != last, axis=2)
@@ -65,10 +65,15 @@ def npc_interaction_box(before, before_tiles, after, after_tiles):
     if len(xs) < 8 or not changed[96:].any():
         return None
 
-    candidates = [(x, y, 16, 16) for _, x, y in npc_groups(before_tiles) & npc_groups(after_tiles)
+    candidates = [(start, (x, y, 16, 16)) for start, x, y in npc_groups(before_tiles) & npc_groups(after_tiles)
                   if y + 16 <= 96 and x <= xs.min() <= xs.max() < x + 16
                   and y <= ys.min() <= ys.max() < y + 16]
     return candidates[0] if len(candidates) == 1 else None
+
+
+def npc_interaction_box(before, before_tiles, after, after_tiles):
+    group = npc_interaction_group(before, before_tiles, after, after_tiles)
+    return group[1] if group is not None else None
 
 
 def control_regions(step):
