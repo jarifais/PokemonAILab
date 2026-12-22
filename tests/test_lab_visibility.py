@@ -82,6 +82,35 @@ def test_lab_proposals_require_explicit_rgb_confirmation(scripts, tmp_path, chan
         load_session(tmp_path)
 
 
+@pytest.mark.integration
+def test_lab_references_require_the_same_frame_even_when_pixels_repeat(scripts, tmp_path, monkeypatch):
+    from lab_visibility import verified_references
+    from pokemonailab.emulators import EmulatorMode, PyBoyEmulator
+    from record_vision import visible_oam
+    from synthetic_rom import write_synthetic_rom
+
+    rom = write_synthetic_rom(tmp_path / "synthetic.gb")
+    with PyBoyEmulator(rom, mode=EmulatorMode.LABORATORY) as emulator:
+        previous = emulator.step(180)
+        current = emulator.step(1)
+        assert previous.rgb == current.rgb
+        tiles = visible_oam(emulator)
+        assert "mapa" in verified_references(emulator, current, tiles)
+        with pytest.raises(ValueError, match="fotograma actual"):
+            verified_references(emulator, previous, tiles)
+
+        read = emulator.read_memory
+
+        def advance_before_map(address, size):
+            if address == 0xD363:
+                emulator.step(1)
+            return read(address, size)
+
+        monkeypatch.setattr(emulator, "read_memory", advance_before_map)
+        with pytest.raises(ValueError, match="fotograma cambió"):
+            verified_references(emulator, current, tiles)
+
+
 def test_reconstruction_excludes_hidden_sprites_and_checks_rendered_pixels(scripts):
     from lab_visibility import verify_layers
 

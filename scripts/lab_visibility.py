@@ -75,6 +75,9 @@ def verify_layers(rgb, vram, oam, registers):
 
 def verified_references(emulator, frame, oam_tiles):
     """Registra propuestas con evidencia de visibilidad y conserva las abstenciones."""
+    # Dos instantes distintos pueden presentar exactamente los mismos píxeles.
+    if frame.frame_number != emulator.frame_number:
+        raise ValueError("La captura no corresponde al fotograma actual del emulador.")
     registers = emulator.read_memory(0xFF40, 12)
     selected = tuple(registers[i] for i in (0, 2, 3, 7, 8, 9, 10, 11))
     layers = verify_layers(frame.rgb, emulator.read_memory(0x8000, 0x2000),
@@ -104,6 +107,9 @@ def verified_references(emulator, frame, oam_tiles):
                     or not (py[region] == np.arange(8)[:, None]).all()):
                 continue
             cells.append([x, y, hashlib.sha256(pixels.tobytes()).hexdigest()])
+    map_id = emulator.read_memory(0xD363, 1)[0]
+    if frame.frame_number != emulator.frame_number:
+        raise ValueError("El fotograma cambió durante la lectura de las referencias de laboratorio.")
     return {"version": REFERENCE_VERSION, "reconstruccion_rgb": True,
-            "mapa": emulator.read_memory(0xD363, 1)[0],
+            "mapa": map_id,
             "sprites": sprites, "celdas": cells, "requiere_revision": True}
