@@ -241,7 +241,7 @@ def replay_idle(emulator, hold, wait, interval, source, context, regions=(), *, 
 
 
 def check_control_evidence(source, event, final, hold, wait):
-    """Comprueba tiempos y archivos de las ramas antes de reproducirlas."""
+    """Comprueba tiempos, archivos e indicadores de las ramas antes de reproducirlas."""
     control = event["control_a"]
     if (not isinstance(control, dict) or control.get("requiere_revision") is not True
             or type(control.get("difiere_durante")) is not bool
@@ -258,6 +258,10 @@ def check_control_evidence(source, event, final, hold, wait):
         if record.get("archivo") != path.relative_to(source).as_posix():
             raise ValueError(f"Archivo inválido de {label} en el control A.")
         _read_rgb(path, record.get("sha256"), f"la muestra {label} del control A")
+    differs_during = control["durante"]["sha256"] != control["sin_boton_durante"]["sha256"]
+    differs_after = event["sha256"] != control["sin_boton_despues"]["sha256"]
+    if control["difiere_durante"] != differs_during or control["difiere_despues"] != differs_after:
+        raise ValueError("Los indicadores del control A no coinciden con las capturas archivadas.")
 
 
 def verify_control(source, event, idle, held, after):

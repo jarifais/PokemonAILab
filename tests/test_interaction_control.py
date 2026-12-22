@@ -616,8 +616,7 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
                         "contexto": [{"fotograma_final": n, "muestras": 0,
                                       "cambios_superiores": [], "cambios_inferiores": []}
                                      for n in (166, 186)]}
-    for field, value in (("difiere_despues", True), ("requiere_revision", False),
-                         ("antes", {}), ("sin_boton_durante", None)):
+    for field, value in (("requiere_revision", False), ("antes", {}), ("sin_boton_durante", None)):
         rows = list(map(json.loads, records.splitlines()))
         rows[1]["control_a"][field] = value
         manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
@@ -629,6 +628,14 @@ def test_replay_checks_each_control_against_its_own_step(recorder, tmp_path, mon
     with monkeypatch.context() as preflight:
         preflight.setattr(module, "locate_red", forbidden)
         preflight.setattr(phase2_replay, "locate_red", forbidden)
+        for field in ("difiere_durante", "difiere_despues"):
+            rows = list(map(json.loads, records.splitlines()))
+            control = rows[1]["control_a"]
+            control[field] = not control[field]
+            manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            with pytest.raises(ValueError, match="capturas archivadas"):
+                replay()
+        manifest.write_bytes(records)
         regions = [{"caja": [159, 143, 2, 1], "sha256": "0" * 64}]
         with pytest.raises(SystemExit) as error:
             run([dict(action, regiones_antes=regions)], "--checkpoint", str(checkpoint))
