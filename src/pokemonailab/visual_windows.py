@@ -367,6 +367,7 @@ class TemporalSceneRecognizer:
 
     def reset(self):
         self._previous: ScreenFrame | None = None
+        self._previous_menu = False
         self._mask_direction = 0
         self._mask_steps = 0
         self._last_mask_motion: int | None = None
@@ -378,6 +379,8 @@ class TemporalSceneRecognizer:
         previous = self._previous
         self._previous = frame
         result = self.recognizer.observe(frame)
+        was_menu = self._previous_menu
+        self._previous_menu = result.scene is Scene.MENU
         if (
             previous is None or not 1 <= frame.frame_number - previous.frame_number <= self.max_gap
             or (frame.width, frame.height) != (previous.width, previous.height)
@@ -433,6 +436,13 @@ class TemporalSceneRecognizer:
         # Un fundido conserva las posiciones y cambia el brillo en la misma dirección.
         changed = np.abs(delta) >= 30
         if changed.mean() >= 0.35 and max((delta >= 30).mean(), (delta <= -30).mean()) >= 0.92 * changed.mean():
+            # Cerrar un menú claro puede oscurecer sólo la parte del mapa que tapaba.
+            if was_menu and result.scene is Scene.MAP:
+                exposed = np.ones_like(changed)
+                for panel in self.recognizer.windows.locate(previous):
+                    panel.crop(exposed).fill(False)
+                if exposed.any() and not changed[exposed].any():
+                    return result
             self._last_flash = frame.frame_number
             return Observation(Scene.TRANSITION, 0.8, frame.frame_number, result.frame_sha256)
         if self._last_flash is not None and frame.frame_number - self._last_flash <= 12:
